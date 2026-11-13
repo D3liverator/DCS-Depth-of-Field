@@ -84,6 +84,10 @@ PRE_K = 1.8      # radio del prefiltro = PRE_K * radio / sqrt(muestras)
 PRE_TAPS = 2     # muestras del prefiltro por lado (5x5)
 
 
+def mirror(q, m):
+    return m - np.abs(m - np.abs(q))
+
+
 def bilin(img, fx, fy):
     h, w = img.shape[:2]
     x0 = np.clip(np.floor(fx).astype(int), 0, w - 1)
@@ -146,8 +150,8 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1):
         r = rk * math.sqrt(fk / n)
         a = fk * 2.39996323 + rot
         dx, dy = np.cos(a), np.sin(a)
-        fqx = np.clip(hx + dx * r, 0, hw - 1)
-        fqy = np.clip(hy + dy * r, 0, hh - 1)
+        fqx = mirror(hx + dx * r, hw - 1)
+        fqy = mirror(hy + dy * r, hh - 1)
         qx = np.round(fqx).astype(int)
         qy = np.round(fqy).astype(int)
         sq = bilin(half_g, fqx, fqy)

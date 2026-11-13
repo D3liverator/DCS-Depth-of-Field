@@ -3,6 +3,30 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.4.0
+
+Efectos de lente sobre toda la imagen. Todos se ajustan.
+
+- **Viñeteo:** las esquinas, más oscuras; baja al cerrar el diafragma.
+- **Aberración cromática lateral:** el rojo y el azul se separan hacia las esquinas.
+- **Destellos de las luces fuertes:**
+  - fantasmas, manchas de color al otro lado del centro;
+  - raya horizontal anamórfica (perfil Anamorfico).
+- **Respiración de foco:** la imagen se amplía un poco al enfocar cerca, entre `breath_near` y `breath_far`.
+- Cada perfil trae sus valores (claves nuevas en `LensDOF_perfiles.cfg`). En `LensDOF.cfg` hay un multiplicador por efecto:
+  `vignette`, `ca_lateral`, `flare` y `breathing` (0 = apagado). También se pueden cambiar en vivo desde la API de Lua.
+- Con todos los efectos apagados, lo enfocado no se toca, como en la v0.3.0. Con alguno encendido se reescribe toda la imagen.
+- El desenfoque en los bordes de la imagen hace espejo en lugar de amontonar muestras en el borde.
+
+Instalar: guarda antes `LensDOF.cfg` y `LensDOF_perfiles.cfg` si los cambiaste; los dos traen claves nuevas.
+
+Qué probar:
+- **Viñeteo y aberración:** cambia de perfil con Ctrl+Mayús+F9. El Helios es el que más viñeteo y aberración lateral tiene.
+- **Destellos:** con el sol o reflejos en la imagen, prueba el perfil Anamorfico. Si salen destellos con cualquier cosa,
+  sube `flare_threshold`; si no salen nunca, bájalo.
+- **Respiración:** sigue un avión que se acerca y se aleja; para verla más, pon `breathing = 3`.
+- **Coste:** el «GPU ms» de `Logs\LensDOF.log` con efectos (`flare = 1`) y sin ellos (todos a 0).
+
 ## v0.3.0
 
 Conexión con Camera6DOF y API de Lua.

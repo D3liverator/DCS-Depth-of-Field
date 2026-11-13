@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.3.0
+# DCS-Depth-of-Field v0.4.0
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -101,6 +101,27 @@ Puedes cambiar los perfiles o añadir los tuyos (hasta 32) con estas claves:
 | `ca` | Aberración cromática del bokeh: bordes verdes detrás y magenta delante (0 a 0,5) |
 | `highlight` | Realce de las luces fuertes dentro del bokeh |
 | `glow` | Halo suave sobre lo enfocado a plena apertura (0 a 1) |
+| `vignette` | Viñeteo a plena apertura (0 a 1) |
+| `ca_lat` | Aberración cromática lateral: separación de rojo y azul en las esquinas (fracción del ancho, 0 a 0,02) |
+| `streak`, `streak_len` | Raya horizontal de las luces fuertes (anamórfico) y su largo (fracción del ancho) |
+| `ghosts` | Fantasmas de las luces fuertes |
+| `breathing` | Respiración de foco: % que se amplía la imagen al enfocar cerca (negativo = se aleja) |
+
+### Efectos de lente
+
+Además del desenfoque, cada perfil trae los efectos de su lente sobre toda la imagen:
+
+- **Viñeteo:** las esquinas, más oscuras. Baja al cerrar el diafragma, como en una lente de verdad.
+- **Aberración cromática lateral:** el rojo y el azul se separan un poco hacia las esquinas.
+- **Destellos de las luces fuertes** (sol, reflejos, luces de aterrizaje): *fantasmas*, manchas de color al otro lado
+  del centro de la imagen, y en el perfil Anamorfico, una **raya horizontal** azulada.
+- **Respiración de foco:** la imagen se amplía un poco al enfocar cerca y vuelve al enfocar lejos. Se nota en los
+  cambios de enfoque. El enfoque ya va suavizado, así que la respiración también.
+
+Todo se ajusta en `LensDOF.cfg` con un multiplicador por efecto (`vignette`, `ca_lateral`, `flare`, `breathing`):
+0 lo apaga, 1 lo deja como en el perfil y 2 lo dobla. `flare_threshold` decide desde qué brillo una luz da destellos.
+`breath_near` y `breath_far` marcan entre qué distancias respira el foco. Con un perfil en concreto se cambia con sus
+claves en `LensDOF_perfiles.cfg` (ver abajo). Con todos los multiplicadores a 0, lo enfocado no se toca.
 
 ### Modo de depuración 1 (mapa)
 
@@ -130,6 +151,9 @@ pulsar Ctrl+Mayús+F10.
 | `focus_smooth` | 0.3 | Segundos que tarda el enfoque en llegar a la nueva distancia |
 | `focus_max` | 20000 | Enfoque máximo en metros (al mirar al cielo) |
 | `focus_spread` | 0.01 | Separación de los 5 puntos del centro (fracción del alto de la imagen) |
+| `vignette`, `ca_lateral`, `flare`, `breathing` | 1 | Multiplicadores de los efectos de lente del perfil (0 = apagado) |
+| `flare_threshold` | 8 | Brillo desde el que una luz da destellos (súbelo si salen con cualquier cosa) |
+| `breath_near`, `breath_far` | 20, 3000 | Distancias (m) de la respiración de foco: completa enfocando a `breath_near`, nada a `breath_far` |
 | `transpose` | 0 | 1 si la distancia de enfoque sale absurda (orden de las matrices de DCS) |
 
 ## Para otros mods (API de Lua)
@@ -139,7 +163,7 @@ La DLL deja la tabla global `LensDOF` en el entorno de los hooks de DCS (`Script
 | Función | Qué hace |
 |---|---|
 | `LensDOF.focus(m)` | Enfoque en metros. Hay que repetirlo cada fotograma: caduca a los 0,5 s. `0` o `nil` = automático. |
-| `LensDOF.set(nombre, valor)` | Cambia un ajuste en vivo (`enabled`, `debug`, `fnumber`, `strength`, `max_radius`, `samples`, `focus_mode`, `focus_area`, `focus_manual`, `focus_smooth`, `focus_external`). |
+| `LensDOF.set(nombre, valor)` | Cambia un ajuste en vivo (`enabled`, `debug`, `fnumber`, `strength`, `max_radius`, `samples`, `focus_mode`, `focus_area`, `focus_manual`, `focus_smooth`, `focus_external`, `vignette`, `ca_lateral`, `flare`, `flare_threshold`, `breathing`, `breath_near`, `breath_far`). |
 | `LensDOF.profile([x])` | Elige un perfil por nombre, por número, o con `'+1'` / `'-1'`. Devuelve el perfil en uso. |
 | `LensDOF.profiles()` | Lista de perfiles. |
 | `LensDOF.aperture(paso)` | `1` cierra un paso, `-1` abre uno. Devuelve el número f. |

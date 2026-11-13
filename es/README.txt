@@ -1,9 +1,10 @@
-DCS-Depth-of-Field v0.3.0 - Deliverator
+DCS-Depth-of-Field v0.4.0 - Deliverator
 
 Profundidad de campo de camara de verdad para DCS World, tambien en la vista libre (F11):
 enfoca solo al avion mas proximo al centro de la imagen y desenfoca el fondo y lo de delante
 segun el FOV (distancia focal) y el numero f, con bokeh y perfiles de lente que imitan
-objetivos clasicos (Helios 44-2, Jupiter-9, Trioplan 100...). Pensado para grabar airshows.
+objetivos clasicos (Helios 44-2, Jupiter-9, Trioplan 100...), con vineteo, aberracion
+cromatica, destellos y respiracion de foco ajustables. Pensado para grabar airshows.
 Una DLL propia (LensDOF) que se mete justo antes del tone mapping de DCS: no usa ReShade.
 
 INSTALACION (OvGME)

@@ -75,8 +75,20 @@ try:
                     '-luser32'], check=True)
     shutil.copy(os.path.join(CACHE, 'd3dcompiler_47.dll'), T)
     imgs = {}
+    sinfx = dict(vignette=0, ca_lateral=0, flare=0, breathing=0)
+
+    def dibujar(name, secs, **cfg):
+        sg = sandbox(name, **cfg)
+        raw = os.path.join(sg, 'img.raw')
+        r = subprocess.run(['xvfb-run', '-a', 'wine', exe, winpath(os.path.join(sg, 'Scripts', 'LensDOF')), '1', winpath(raw),
+                            str(secs)], cwd=sg, env=ENV, capture_output=True, text=True, timeout=300)
+        good = 'ok' in r.stdout.split()
+        ok(good, 'prueba_d3d %s' % name + ('' if good else ': ' + (r.stdout + r.stderr)[-300:]))
+        img = np.frombuffer(open(raw, 'rb').read(), np.uint8).reshape(180, 320, 4)[..., :3].astype(float) if good else None
+        return img, open(os.path.join(sg, 'Logs', 'LensDOF.log')).read()
+
     for en, secs in ((0, 2), (1, 11)):
-        sg = sandbox('d3d%d' % en, enabled=en, strength=100, max_radius=5)
+        sg = sandbox('d3d%d' % en, enabled=en, strength=100, max_radius=5, **sinfx)
         raw = os.path.join(sg, 'img.raw')
         r = subprocess.run(['xvfb-run', '-a', 'wine', exe, winpath(os.path.join(sg, 'Scripts', 'LensDOF')), '1', winpath(raw),
                             str(secs)], cwd=sg, env=ENV, capture_output=True, text=True, timeout=300)
@@ -112,6 +124,35 @@ try:
             out = os.path.join(ROOT, 'dist', 'wine')
             os.makedirs(out, exist_ok=True)
             Image.fromarray(np.concatenate([a, b], axis=1).astype(np.uint8)).save(os.path.join(out, 'sin_y_con.png'))
+        except Exception:
+            pass
+
+    # efectos de lente (perfil Anamorfico): sin efectos frente a efectos al doble
+    f0, _ = dibujar('fx0', 2, profile='Anamorfico', strength=100, max_radius=5, **sinfx)
+    f1, log1 = dibujar('fx1', 2, profile='Anamorfico', strength=100, max_radius=5, vignette=2, ca_lateral=2, flare=2, breathing=2)
+    ok('error' not in log1.lower().replace('errores 0', ''), 'efectos: registro sin errores')
+    if f0 is not None and f1 is not None:
+        ok(np.isfinite(f1).all() and f1.max() > 0, 'efectos: imagen valida')
+        rc = f1[2:22, 2:22].mean() / max(f0[2:22, 2:22].mean(), 1e-3)
+        rm = f1[85:95, 140:180].mean() / max(f0[85:95, 140:180].mean(), 1e-3)
+        ok(rc < 0.85 and rm > 0.9, 'vineteo: esquinas mas oscuras (%.2f) y el centro casi igual (%.2f)' % (rc, rm))
+        # la luz esta en x 256-261, y 36-41: raya horizontal a su izquierda, no encima ni debajo
+        hz = (f1[36:42, 200:240].mean() - f0[36:42, 200:240].mean())
+        vt = (f1[0:20, 250:268].mean() - f0[0:20, 250:268].mean()) if True else 0
+        ok(hz > 3.0, 'raya anamorfica: la luz se alarga en horizontal (+%.1f)' % hz)
+        ok(vt < hz * 0.5, 'raya anamorfica: no en vertical (+%.1f)' % vt)
+
+        def ancho(img):
+            row = img[90]
+            blue = np.nonzero(row[:, 2] > row[:, 0] * 1.4 + 10)[0]
+            return (blue.max() - blue.min()) if len(blue) else 0
+        w0, w1 = ancho(f0), ancho(f1)
+        ok(w1 >= w0 + 2, 'respiracion de foco: el avion enfocado de cerca se ve mas grande (%d -> %d px)' % (w0, w1))
+        try:
+            from PIL import Image
+            out = os.path.join(ROOT, 'dist', 'wine')
+            os.makedirs(out, exist_ok=True)
+            Image.fromarray(np.concatenate([f0, f1], axis=1).astype(np.uint8)).save(os.path.join(out, 'efectos.png'))
         except Exception:
             pass
 finally:

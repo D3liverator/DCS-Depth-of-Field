@@ -12,7 +12,11 @@
 //   CS_Bokeh     media resolucion: desenfoque por recogida con la forma del perfil de lente (lo de detras no tapa lo
 //                de delante)
 //   CS_Filter    media resolucion: quita grano del bokeh (3x3 que respeta la profundidad)
-//   PS_Composite resolucion completa: ampliacion bilateral y mezcla con la imagen nitida solo donde hace falta
+//   CS_Bright    media resolucion: luces fuertes (para los destellos)
+//   CS_Streak    media resolucion: raya horizontal de las luces (dos pasadas)
+//   CS_GBlur     media resolucion: luces fuertes difuminadas para los fantasmas (horizontal y vertical)
+//   PS_Composite resolucion completa: ampliacion bilateral y mezcla con la imagen nitida; respiracion de foco,
+//                aberracion cromatica lateral, vineteo y destellos
 // Definiciones que pone la DLL: MSAA_SAMPLES (1, 2, 4, 8) y, si C6_TRANSPOSE, matrices traspuestas.
 // ===========================================================================
 
@@ -75,6 +79,19 @@ cbuffer LensParams : register(b0)
 	float  lHighlight;		// realce de luces fuertes
 	float  lGlow;			// halo a plena apertura
 	float  lPad;
+	// efectos de lente sobre toda la imagen (perfil x multiplicador de LensDOF.cfg)
+	float  eVignette;		// vineteo: oscurecimiento de las esquinas (0..1)
+	float  eCALat;			// aberracion cromatica lateral: separacion de rojo y azul en las esquinas (fraccion del ancho)
+	float  eStreak;			// raya horizontal de las luces fuertes (anamorfico)
+	float  eStreakLen;		// largo de la raya (fraccion del ancho)
+	float  eGhosts;			// fantasmas (reflejos internos) de las luces fuertes
+	float  eFlareThr;		// luminancia HDR desde la que una luz da destellos
+	float  eBreath;			// respiracion de foco: aumento (fraccion) con el enfoque cerca frente a infinito
+	float  eBreathNear;		// m: enfoque "cerca" de la respiracion
+	float  eBreathFar;		// m: enfoque "lejos" (sin respiracion)
+	float  eStreakStep;		// separacion de las tomas de la raya en esta pasada (la pone la DLL: 1 y luego mas)
+	float  eBlurDir;		// CS_GBlur: 0 horizontal, 1 vertical (la pone la DLL)
+	float  ePad2, ePad3, ePad4, ePad5, ePad6;
 };
 
 // Estado que se conserva entre fotogramas (en la GPU):
@@ -102,6 +119,8 @@ uint loadStencil(int2 p) { return tStencil.Load(int3(p, 0)).g; }
 Texture2D<float4> tHalf  : register(t2);	// media resolucion: rgb color, a = CoC con signo (px completos)
 Texture2D<float4> tBokeh : register(t4);	// media resolucion: rgb bokeh, a = cobertura de lo de delante
 Texture2D<float4> tPre   : register(t6);	// media resolucion: color prefiltrado para la recogida
+Texture2D<float4> tFlare : register(t7);	// media resolucion: raya de las luces fuertes (CS_Bright + CS_Streak)
+Texture2D<float4> tGhost : register(t8);	// media resolucion: luces fuertes difuminadas (fuente de los fantasmas)
 SamplerState sLinear : register(s0);
 
 RWTexture2D<float4> uHalf  : register(u1);
@@ -331,6 +350,13 @@ void CS_Pre(uint3 id : SV_DispatchThreadID)
 
 float lumOf(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
+float2 mirrorHalf(float2 q)
+{
+	float2 m = pHalf - 1.0;
+	q = abs(q);
+	return m - abs(m - q);
+}
+
 // realce de las luces fuertes (pesan mas en el bokeh)
 float highW(float3 c)
 {
@@ -362,7 +388,7 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 		float r = rk * sqrt(fk / (float)n);
 		float a = fk * 2.39996323 + rot;
 		float2 dir = float2(cos(a), sin(a));
-		float2 fq = float2(id.xy) + dir * r;
+		float2 fq = mirrorHalf(float2(id.xy) + dir * r);	// en los bordes, espejo (no amontona muestras en el borde)
 		int2 q = clamp(int2(round(fq)), int2(0, 0), lim);
 		float cqs = tHalf.Load(int3(q, 0)).a * 0.5;
 		float3 sc = tPre.SampleLevel(sLinear, (fq + 0.5) * inv, 0).rgb;
@@ -407,6 +433,57 @@ void CS_Filter(uint3 id : SV_DispatchThreadID)
 	uBokeh[id.xy] = acc / wsum;
 }
 
+// ----- Destellos: luces fuertes y raya horizontal ------------------------------------------------------------
+float3 brightOf(float3 c)
+{
+	float l = lumOf(c);
+	float k = saturate((l - eFlareThr) / max(eFlareThr, 1.0e-3));	// rodilla suave
+	return c * k * k;
+}
+
+[numthreads(8, 8, 1)]
+void CS_Bright(uint3 id : SV_DispatchThreadID)
+{
+	if (any(id.xy >= (uint2)pHalf)) return;
+	uBokeh[id.xy] = float4(brightOf(tHalf.Load(int3(id.xy, 0)).rgb), 1.0);
+}
+
+// raya: 16 tomas a cada lado con separacion eStreakStep (primera pasada 1 px, segunda mas larga: cubre todo el largo)
+[numthreads(8, 8, 1)]
+void CS_Streak(uint3 id : SV_DispatchThreadID)
+{
+	if (any(id.xy >= (uint2)pHalf)) return;
+	float stepPx = max(eStreakStep, 1.0);
+	float len = max(eStreakLen * pHalf.x, 1.0);
+	float3 acc = 0;
+	float wsum = 0;
+	[unroll] for (int k = -16; k <= 16; ++k) {
+		float dx = (float)k * stepPx;
+		float w = exp(-abs(dx) / (len * 0.25));
+		int2 q = int2(clamp((int)id.x + (int)dx, 0, (int)pHalf.x - 1), id.y);
+		acc += tFlare.Load(int3(q, 0)).rgb * w;
+		wsum += w;
+	}
+	uBokeh[id.xy] = float4(acc / wsum, 1.0);
+}
+
+// difuminado gaussiano de 17 tomas (sigma 4 px de media resolucion) en la direccion eBlurDir
+[numthreads(8, 8, 1)]
+void CS_GBlur(uint3 id : SV_DispatchThreadID)
+{
+	if (any(id.xy >= (uint2)pHalf)) return;
+	int2 d = (eBlurDir > 0.5) ? int2(0, 1) : int2(1, 0);
+	int2 lim = int2(pHalf) - 1;
+	float3 acc = 0;
+	float wsum = 0;
+	[unroll] for (int k = -8; k <= 8; ++k) {
+		float w = exp(-(float)(k * k) / 32.0);
+		acc += tFlare.Load(int3(clamp(int2(id.xy) + d * k, int2(0, 0), lim), 0)).rgb * w;
+		wsum += w;
+	}
+	uBokeh[id.xy] = float4(acc / wsum, 1.0);
+}
+
 // ----- Composicion a resolucion completa -------------------------------------------------------------------
 struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 
@@ -440,23 +517,75 @@ float4 bokehAt(float2 uv, float cs)
 	return acc / wsum;
 }
 
+// desenfoque en un punto de la imagen (uv); con uv en el centro de un pixel es la imagen tal cual en lo enfocado
+float3 dofAt(float2 uv, float4 st, float maxR, out float t)
+{
+	int2 p = clamp(int2(uv * pSize), int2(0, 0), int2(pSize) - 1);
+	float cs = cocAt(distAt(p), float2(p) + 0.5, st.x, st.z, maxR);
+	float3 sharp = tColor.SampleLevel(sLinear, uv, 0).rgb;
+	float4 b = bokehAt(uv, cs);
+	t = max(saturate(abs(cs) - 0.5), b.a);
+	if (st.w < 0.5) t = 0.0;
+	float3 o = lerp(sharp, b.rgb, saturate(t));
+	float g = (st.w > 0.5) ? lGlow : 0.0;
+	if (g > 0.001) {
+		// halo (glow): mezcla suave con la imagen a media resolucion, sobre todo de las luces, solo en lo enfocado
+		float2 hp = 1.5 / pHalf;
+		float3 soft = tHalf.SampleLevel(sLinear, uv + float2( hp.x,  hp.y), 0).rgb
+		            + tHalf.SampleLevel(sLinear, uv + float2(-hp.x,  hp.y), 0).rgb
+		            + tHalf.SampleLevel(sLinear, uv + float2( hp.x, -hp.y), 0).rgb
+		            + tHalf.SampleLevel(sLinear, uv + float2(-hp.x, -hp.y), 0).rgb;
+		soft *= 0.25;
+		float hk = saturate(log2(1.0 + lumOf(soft)) * 0.5);
+		o = lerp(o, max(o, soft), g * (0.35 + 0.65 * hk) * (1.0 - saturate(t)));
+	}
+	return o;
+}
+
+// respiracion de foco: aumento de la imagen segun la distancia enfocada (escala logaritmica entre cerca y lejos)
+float breathScale(float S)
+{
+	if (abs(eBreath) < 1.0e-5) return 1.0;
+	float n = max(eBreathNear, 0.1), f = max(eBreathFar, n * 1.01);
+	float g = saturate(log(f / max(S, 0.1)) / log(f / n));
+	return 1.0 + eBreath * g;
+}
+
+// fantasmas: reflejos de las luces fuertes en el lado opuesto del centro, cada uno con su escala y color
+float3 ghostsAt(float2 uv)
+{
+	static const float4 G[4] = { float4(-0.6, 0.9, 0.6, 0.3), float4(-1.2, 0.4, 0.9, 0.6), float4(0.45, 1.0, 0.5, 0.9), float4(-2.0, 0.7, 0.4, 1.0) };
+	float3 acc = 0;
+	[unroll] for (int k = 0; k < 4; ++k) {
+		float2 q = 0.5 + (uv - 0.5) * G[k].x;
+		if (any(q < 0.0) || any(q > 1.0)) continue;
+		float2 dq = (q - 0.5) * 2.0;
+		float fade = saturate(1.0 - dot(dq, dq) * 0.5);
+		// cada fantasma es una mancha suave (luces fuertes difuminadas), mas grande cuanto mas lejos del centro se refleja
+		float rad = 0.006 * abs(G[k].x);
+		float3 g = tGhost.SampleLevel(sLinear, q, 0).rgb * 2.0;
+		[unroll] for (int j = 0; j < 6; ++j) {
+			float a = (float)j * 1.047198;
+			g += tGhost.SampleLevel(sLinear, q + float2(cos(a), sin(a) * pSize.x / pSize.y) * rad, 0).rgb;
+		}
+		acc += g * 0.125 * 6.0 * G[k].yzw * fade;
+	}
+	return acc * 0.25;
+}
+
 float4 PS_Composite(VSOut i) : SV_Target0
 {
 	int2 p = int2(i.pos.xy);
 	float4 st = stateAt(0);
 	float maxR = maxRadiusPx();
-	float cs = cocAt(distAt(p), i.pos.xy, st.x, st.z, maxR);
-	float3 sharp = tColor.Load(int3(p, 0)).rgb;
-	if (pDebug > 1.5 && pDebug < 2.5) return float4(sharp, 1.0);	// depuracion 2: solo copia de la imagen
-
-	float4 b = bokehAt(i.uv, cs);
-	float t = max(saturate(abs(cs) - 0.5), b.a);
-	if (st.w < 0.5) t = 0.0;
+	if (pDebug > 1.5 && pDebug < 2.5) return float4(tColor.Load(int3(p, 0)).rgb, 1.0);	// depuracion 2: solo copia
 
 	if (pDebug > 0.5 && pDebug < 1.5) {
 		// mapa: rojo = delante del enfoque, azul = detras, verde = modelos (aviones...), cruz = centro,
 		// cuadro = punto de enfoque (verde si es un modelo, amarillo externo, blanco centro o fijo)
-		float3 col = lerp(sharp, b.rgb, t);
+		float t;
+		float3 col = dofAt(i.uv, st, maxR, t);
+		float cs = cocAt(distAt(p), i.pos.xy, st.x, st.z, maxR);
 		if (any(isnan(col)) || any(isinf(col))) col = float3(4.0, 0.0, 4.0);	// NaN en magenta
 		float m = saturate(abs(cs) / maxR * 4.0);
 		float3 tint = (cs < 0.0) ? float3(2.0, 0.35, 0.35) : float3(0.35, 0.6, 2.0);
@@ -472,19 +601,33 @@ float4 PS_Composite(VSOut i) : SV_Target0
 			col = (s2.z > 0.5 && s2.z < 1.5) ? float3(1.0, 10.0, 1.0) : (s2.z > 1.5 && s2.z < 2.5) ? float3(10.0, 10.0, 1.0) : float3(8.0, 8.0, 8.0);
 		return float4(col, 1.0);
 	}
-	// halo (glow): mezcla suave con la imagen a media resolucion, sobre todo de las luces
-	float g = (st.w > 0.5) ? lGlow : 0.0;
-	if (!(t > 0.002) && !(g > 0.001)) discard;	// lo enfocado conserva intactas las muestras MSAA de DCS
-	float3 o = lerp(sharp, b.rgb, saturate(t));
-	if (g > 0.001) {
-		float2 hp = 1.5 / pHalf;
-		float3 soft = tHalf.SampleLevel(sLinear, i.uv + float2( hp.x,  hp.y), 0).rgb
-		            + tHalf.SampleLevel(sLinear, i.uv + float2(-hp.x,  hp.y), 0).rgb
-		            + tHalf.SampleLevel(sLinear, i.uv + float2( hp.x, -hp.y), 0).rgb
-		            + tHalf.SampleLevel(sLinear, i.uv + float2(-hp.x, -hp.y), 0).rgb;
-		soft *= 0.25;
-		float hk = saturate(log2(1.0 + lumOf(soft)) * 0.5);
-		o = lerp(o, max(o, soft), g * (0.35 + 0.65 * hk) * (1.0 - saturate(t)));	// solo en lo enfocado
+
+	float3 sharp = tColor.Load(int3(p, 0)).rgb;
+	bool whole = abs(eBreath) > 1.0e-5 || eCALat > 1.0e-6 || eVignette > 1.0e-4 || eStreak > 1.0e-4 || eGhosts > 1.0e-4;
+	float3 o;
+	if (!whole) {
+		// solo profundidad de campo: lo enfocado no se escribe (conserva intactas las muestras MSAA de DCS)
+		float t;
+		o = dofAt(i.uv, st, maxR, t);
+		if (!(t > 0.002) && !(lGlow > 0.001 && st.w > 0.5)) discard;
+	} else {
+		// efectos sobre toda la imagen: se escribe todo
+		float2 c = float2(0.5, 0.5);
+		float2 uv = c + (i.uv - c) / breathScale(st.x);
+		float2 sp = screenPos(uv * pSize);
+		float r2 = dot(sp, sp);
+		float t;
+		if (eCALat > 1.0e-6) {
+			float2 uvR = c + (uv - c) * (1.0 + eCALat * r2);
+			float2 uvB = c + (uv - c) * (1.0 - eCALat * r2);
+			o = float3(dofAt(uvR, st, maxR, t).r, dofAt(uv, st, maxR, t).g, dofAt(uvB, st, maxR, t).b);
+		} else {
+			o = dofAt(uv, st, maxR, t);
+		}
+		if (eStreak > 1.0e-4) o += tFlare.SampleLevel(sLinear, uv, 0).rgb * eStreak * float3(0.45, 0.65, 1.0) * 3.0;
+		if (eGhosts > 1.0e-4) o += ghostsAt(uv) * eGhosts;
+		// vineteo: caida natural (cos^4) que se nota mas cerca de las esquinas
+		if (eVignette > 1.0e-4) o *= lerp(1.0, pow(saturate(1.0 - 0.55 * r2), 2.0), saturate(eVignette));
 	}
 	if (any(isnan(o)) || any(isinf(o))) o = sharp;	// nunca dejar pasar un NaN al tone mapping
 	return float4(o, 1.0);
