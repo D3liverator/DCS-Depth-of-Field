@@ -49,9 +49,18 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   *Ninguno* (opción de DCS) la LUT pasa de t4 a t3 (lensDirtTex sin enlazar): por eso la v0.5.2 no funcionaba así;
   desde la v0.5.3 sí (confirmado por el usuario).
 - `runLens`: guarda y restaura a mano el estado del contexto (`SwapDeviceContextState` rompía el tone mapping: pantalla
-  negra), resuelve el HDR, y lanza `CS_Focus` → `CS_Down` → `CS_Pre` → `CS_Bokeh` → `CS_Filter` → (destellos: `CS_GBlur` ×2 entorno → `CS_Bright` → `CS_SunReduce` → `CS_Streak` ×3) → `PS_Composite` (que descarta lo
-  enfocado para no tocar las muestras MSAA de DCS). Datos de la vista: cbuffer `cPerView` en b7 (copia de
+  negra), resuelve el HDR, y lanza `CS_Focus` → `CS_Down` → `CS_Pre` (+ `GenerateMips`) → `CS_TileMax` →
+  `CS_TileDilate` → `CS_Bokeh` → `CS_Filter` → (destellos: `CS_GBlur` ×2 entorno → `CS_Bright` → `CS_SunReduce` →
+  `CS_Streak` ×3) → `PS_Composite` (que descarta lo enfocado para no tocar las muestras MSAA de DCS). Guarda y restaura
+  las ranuras t0-t11 y u0-u5 (`SB_SRV`, `SB_UAV`). Datos de la vista: cbuffer `cPerView` en b7 (copia de
   `context.hlsl`; `gNearFarFovZoom.z` = FOV horizontal en rad).
+- Desenfoque en dos capas (v0.6), a media resolución: `CS_Pre` escribe tres capas premultiplicadas (detrás del enfoque,
+  delante y «todo lo que no está delante») como nivel 0 de tres pirámides (`g_pyr`, `GenerateMips`). El **fondo** recoge
+  en su propio radio solo lo de detrás (`tFarP`, sin halos de lo enfocado). El **primer plano** recoge en el radio que
+  llega a su mosaico de 16×16 (`CS_TileMax` + `CS_TileDilate`, `g_tile`) y su cobertura (alfa) se extiende sobre lo
+  enfocado; detrás de su borde se ve lo que tapa (`tBackP` al nivel del radio). Las muestras se toman al nivel de detalle
+  de su separación (`lodFor`) y su número crece con el radio (`samplesFor`, hasta 3 × `samples`): sin ruido, sin rayas.
+  Composición: fondo (`g_bokeh2`, t4) y primer plano (`g_near2`, t6) premultiplicados, ampliados con bilineal.
 - Perfiles de lente: la DLL los lee, calcula con `profParams()` los valores según lo cerrado que esté el diafragma y los
   pasa en el mismo cbuffer b0 (floats 20-31). La forma del disco es `shapeR()` en el hlsl. `dev/simulador/bokeh.py` es
   una copia en numpy de los shaders (para probar perfiles y sacar imágenes sin DCS): **si cambia el shader, cambiarlo

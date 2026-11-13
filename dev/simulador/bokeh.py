@@ -80,131 +80,199 @@ def shapeR(dx, dy, spx, spy, L):
     return r
 
 
-PRE_K = 1.8      # radio del prefiltro = PRE_K * radio / sqrt(muestras)
-PRE_TAPS = 2     # muestras del prefiltro por lado (5x5)
+TILE = 16        # lado de los mosaicos del primer plano (px de media resolucion)
 
 
 def mirror(q, m):
     return m - np.abs(m - np.abs(q))
 
 
-def bilin(img, fx, fy):
-    h, w = img.shape[:2]
-    x0 = np.clip(np.floor(fx).astype(int), 0, w - 1)
-    y0 = np.clip(np.floor(fy).astype(int), 0, h - 1)
-    x1 = np.minimum(x0 + 1, w - 1)
-    y1 = np.minimum(y0 + 1, h - 1)
-    ax = (fx - x0)[..., None]
-    ay = (fy - y0)[..., None]
-    return (img[y0, x0] * (1 - ax) + img[y0, x1] * ax) * (1 - ay) + (img[y1, x0] * (1 - ax) + img[y1, x1] * ax) * ay
-
-
 def lum(c):
     return c[..., 0] * 0.2126 + c[..., 1] * 0.7152 + c[..., 2] * 0.0722
 
 
+def piramide(img):
+    """Niveles de detalle como GenerateMips de D3D11: cada nivel es la media de 2x2 del anterior."""
+    lv = [img]
+    while min(lv[-1].shape[:2]) > 1:
+        a = lv[-1]
+        h, w = a.shape[:2]
+        h2, w2 = max(1, h // 2), max(1, w // 2)
+        a = a[:h2 * 2, :w2 * 2]
+        lv.append(a.reshape(h2, 2, w2, 2, a.shape[2]).mean(axis=(1, 3)))
+    return lv
+
+
+def _mi(i, n):
+    """direccionamiento MIRROR del muestreador"""
+    i = np.where(i < 0, -i - 1, i)
+    return np.clip(np.where(i >= n, 2 * n - i - 1, i), 0, n - 1)
+
+
+def bil(img, u, v):
+    """muestra bilineal en uv (0..1) con espejo en los bordes"""
+    h, w = img.shape[:2]
+    x, y = u * w - 0.5, v * h - 0.5
+    x0, y0 = np.floor(x).astype(int), np.floor(y).astype(int)
+    ax, ay = (x - x0)[..., None], (y - y0)[..., None]
+    X0, X1, Y0, Y1 = _mi(x0, w), _mi(x0 + 1, w), _mi(y0, h), _mi(y0 + 1, h)
+    return (img[Y0, X0] * (1 - ax) + img[Y0, X1] * ax) * (1 - ay) + (img[Y1, X0] * (1 - ax) + img[Y1, X1] * ax) * ay
+
+
+def lod(lv, u, v, L):
+    """SampleLevel trilineal con nivel L por pixel"""
+    out = np.zeros(u.shape + (lv[0].shape[2],))
+    L = np.clip(L, 0, len(lv) - 1)
+    fl = np.floor(L).astype(int)
+    for l in np.unique(fl):
+        m = fl == l
+        f = (L[m] - l)[:, None]
+        a = bil(lv[l], u[m], v[m])
+        b = bil(lv[min(l + 1, len(lv) - 1)], u[m], v[m])
+        out[m] = a * (1 - f) + b * f
+    return out
+
+
+def muestras(rad, n0):
+    """muestras de la recogida segun el radio (px de media resolucion): copia de samplesFor() del hlsl"""
+    return np.clip((n0 * np.maximum(1.0, rad / 24.0)).astype(int), n0, min(256, 3 * n0))
+
+
+def nivel(rad, n):
+    """nivel de detalle: el de la separacion entre muestras (copia de lodFor() del hlsl)"""
+    return np.log2(np.maximum(rad * 1.7724539 / np.sqrt(n), 1.0))
+
+
 def render(color, dist, L, S, k, maxR, samples=64, seed=1):
-    """color HxWx3 (HDR lineal), dist HxW (m). Devuelve la imagen compuesta."""
+    """color HxWx3 (HDR lineal), dist HxW (m). Devuelve la imagen compuesta y el CoC (px completos, con signo)."""
     H, W = dist.shape
     hh, hw = (H + 1) // 2, (W + 1) // 2
     ys, xs = np.mgrid[0:H, 0:W]
     spx, spy = screen_pos(xs + 0.5, ys + 0.5, W, H)
     Sf = S * np.maximum(0.05, 1 + L['field'] * (spx ** 2 + spy ** 2))
     coc = np.clip(k * (dist - Sf) / dist, -maxR, maxR)
-    # CS_Down
+    # CS_Down: media resolucion; el CoC del bloque es el de lo mas cercano
     pad = lambda a: np.pad(a, [(0, hh * 2 - H), (0, hw * 2 - W)] + [(0, 0)] * (a.ndim - 2), mode='edge')
     c4, k4 = pad(color), pad(coc)
     half = c4.reshape(hh, 2, hw, 2, 3).mean(axis=(1, 3))
     hc = k4.reshape(hh, 2, hw, 2).min(axis=(1, 3))
-    rk = min(maxR, np.abs(coc).max()) * 0.5
     hy, hx = np.mgrid[0:hh, 0:hw]
-    # CS_Pre: cada punto se reparte en la zona que le toca entre muestra y muestra (sin esto, grano y puntos en el disco)
-    pr = np.clip(np.abs(hc) * 0.5 * PRE_K / math.sqrt(samples), 0, 3)
-    pre = np.zeros_like(half)
-    pw = np.zeros(half.shape[:2])
-    R_ = range(-PRE_TAPS, PRE_TAPS + 1)
-    for oy in R_:
-        for ox in R_:
-            fx = np.clip(hx + ox * pr / PRE_TAPS, 0, hw - 1)
-            fy = np.clip(hy + oy * pr / PRE_TAPS, 0, hh - 1)
-            cq = hc[np.round(fy).astype(int), np.round(fx).astype(int)]
-            w = ((PRE_TAPS + 1 - abs(ox)) * (PRE_TAPS + 1 - abs(oy))) / (1 + np.abs(cq - hc))
-            pre += bilin(half, fx, fy) * w[..., None]
-            pw += w
-    half_g = pre / pw[..., None]
+    s = hc * 0.5                                              # CoC con signo, px de media resolucion
+    hw_ = lambda c: 1 + L['high'] * np.clip(np.log2(1 + lum(c)) - 1, 0, 1)
+    sm = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
+    # CS_Pre: capas premultiplicadas (detras y delante del enfoque) y sus piramides (GenerateMips)
+    h = hw_(half)
+    wf = sm(0.25, 1.0, s) * h
+    wn = sm(0.25, 1.0, -s) * h
+    farP = piramide(np.concatenate([half * wf[..., None], wf[..., None]], axis=2))
+    nearP = piramide(np.concatenate([half * wn[..., None], wn[..., None]], axis=2))
+    wb = 1.0 - sm(0.25, 1.0, -s)                              # todo lo que no esta delante (para lo que tapa)
+    backP = piramide(np.concatenate([half * wb[..., None], wb[..., None]], axis=2))
+    # CS_TileMax + CS_TileDilate: radio del primer plano que llega a cada mosaico
+    th, tw = (hh + TILE - 1) // TILE, (hw + TILE - 1) // TILE
+    nz = np.zeros((th * TILE, tw * TILE))
+    nz[:hh, :hw] = np.maximum(-s, 0)
+    tile = nz.reshape(th, TILE, tw, TILE).max(axis=(1, 3))
+    kk = min(int(math.ceil(maxR * 0.5 / TILE)), 16)
+    tile2 = np.zeros_like(tile)
+    ty, tx = np.mgrid[0:th, 0:tw]
+    for dy in range(-kk, kk + 1):
+        for dx in range(-kk, kk + 1):
+            qy, qx = ty + dy, tx + dx
+            ins = (qy >= 0) & (qy < th) & (qx >= 0) & (qx < tw)
+            v = np.where(ins, tile[np.clip(qy, 0, th - 1), np.clip(qx, 0, tw - 1)], 0)
+            gap = math.hypot(max(abs(dx) - 1, 0), max(abs(dy) - 1, 0)) * TILE
+            tile2 = np.where(v > gap, np.maximum(tile2, v), tile2)
+    rn = tile2[hy // TILE, hx // TILE]
     # CS_Bokeh
     hsx, hsy = screen_pos((hx + 0.5) * 2, (hy + 0.5) * 2, W, H)
-    c0s = hc * 0.5
-    c0 = np.abs(c0s)
-    hw_ = lambda c: 1 + L['high'] * np.clip(np.log2(1 + lum(c)) - 1, 0, 1)
-    # el centro representa 1 px y cada muestra pi*rk^2/n px: sin esto, la luz queda como un punto en el centro del disco
-    w0 = hw_(half_g) / np.maximum(c0 * c0, 0.25) * samples / (math.pi * rk * rk)
-    accC = half_g * w0[..., None]
-    accW = np.repeat(w0[..., None], 3, axis=2)
-    wf = np.zeros_like(c0)
-    rng = np.random.default_rng(seed)
-    rot = rng.random((hh, hw)) * 2 * math.pi
-    n = samples
-    for i in range(n):
+    c0 = np.where(s >= 0.5, s, 0.0)
+    uv0x, uv0y = (hx + 0.5) / hw, (hy + 0.5) / hh
+    ctr = farP[0][hy, hx]
+    nf = muestras(c0, samples)
+    Lf = nivel(c0, nf)
+    w0 = 1.0 / np.maximum(c0 * c0, 0.25) * nf / (math.pi * np.maximum(c0 * c0, 0.25))
+    accC = ctr[..., :3] * w0[..., None]
+    accW = np.repeat((ctr[..., 3] * w0)[..., None], 3, axis=2)
+    nn = muestras(rn, samples)
+    Ln = nivel(rn, nn)
+    nC = np.zeros((hh, hw, 3))
+    nW = np.zeros((hh, hw, 3))
+    nG = np.zeros((hh, hw, 3))
+    nA = np.zeros((hh, hw))
+    for i in range(int(max(nf.max(), nn.max()))):
         fk = i + 0.5
-        r = rk * math.sqrt(fk / n)
-        a = fk * 2.39996323 + rot
-        dx, dy = np.cos(a), np.sin(a)
-        fqx = mirror(hx + dx * r, hw - 1)
-        fqy = mirror(hy + dy * r, hh - 1)
-        qx = np.round(fqx).astype(int)
-        qy = np.round(fqy).astype(int)
-        sq = bilin(half_g, fqx, fqy)
-        cqs = hc[qy, qx] * 0.5
-        cq = np.abs(cqs)
-        ce = np.where(cqs > c0s, np.minimum(cq, c0), cq)
-        R = ce * shapeR(-dx, -dy, hsx, hsy, L)
-        rimK = np.where(cqs < 0, L['rimF'], L['rimB'])
-        rn = r / np.maximum(R, 1e-3)
-        t = np.clip((rn - 0.6) / 0.4, 0, 1)
-        sm = t * t * (3 - 2 * t)
-        base = (1 + rimK * sm * 2) * hw_(sq) / np.maximum(ce * ce, 0.25)
-        sgn = np.where(cqs < 0, 1.0, -1.0)[..., None] * np.array([1.0, -1.0, 1.0])
-        w = np.clip(R[..., None] * (1 + L['ca'] * sgn) - r + 1, 0, 1) * base[..., None]
-        accC += sq * w
-        accW += w
-        wf += np.where((cqs < c0s - 0.5) & (ce > 1), w[..., 1], 0)
-    bok = accC / np.maximum(accW, 1e-6)
-    ba = np.clip(wf / np.maximum(accW[..., 1], 1e-6), 0, 1)
-    # CS_Filter
-    out = bok.copy()
-    outa = ba.copy()
-    m = (np.abs(hc) >= 1.5) & (rk * 2 >= 1)
-    acc = np.zeros(bok.shape[:2] + (4,))
-    ws = np.zeros(bok.shape[:2])
-    b4 = np.concatenate([bok, ba[..., None]], axis=2)
+        a = fk * 2.39996323
+        dx, dy = math.cos(a), math.sin(a)
+        R0 = shapeR(np.full((hh, hw), -dx), np.full((hh, hw), -dy), hsx, hsy, L)
+        # fondo: radio propio
+        mf = (i < nf) & (c0 >= 0.5)
+        if mf.any():
+            r = c0 * np.sqrt(fk / nf)
+            fqx, fqy = mirror(hx + dx * r, hw - 1), mirror(hy + dy * r, hh - 1)
+            cqs = s[np.round(fqy).astype(int), np.round(fqx).astype(int)]
+            ce = np.minimum(np.maximum(cqs, 0), c0)            # lo de detras no se desenfoca por encima
+            F = lod(farP, (fqx + 0.5) / hw, (fqy + 0.5) / hh, Lf)
+            R = ce * R0
+            rimw = 1 + L['rimB'] * sm(0.6, 1.0, r / np.maximum(R, 1e-3)) * 2
+            ca = np.array([-1.0, 1.0, -1.0]) * L['ca']
+            g = np.clip(R[..., None] * (1 + ca) - r[..., None] + 1, 0, 1) * (rimw / np.maximum(ce * ce, 0.25))[..., None]
+            g = g * mf[..., None]
+            accC += F[..., :3] * g
+            accW += F[..., 3:4] * g
+        # primer plano: radio de su mosaico
+        mn = (i < nn) & (rn >= 0.5)
+        if mn.any():
+            r = rn * np.sqrt(fk / nn)
+            fqx, fqy = mirror(hx + dx * r, hw - 1), mirror(hy + dy * r, hh - 1)
+            cqs = s[np.round(fqy).astype(int), np.round(fqx).astype(int)]
+            cq = np.maximum(-cqs, 0)
+            N = lod(nearP, (fqx + 0.5) / hw, (fqy + 0.5) / hh, Ln)
+            R = cq * R0
+            rimw = 1 + L['rimF'] * sm(0.6, 1.0, r / np.maximum(R, 1e-3)) * 2
+            ca = np.array([1.0, -1.0, 1.0]) * L['ca']
+            cov = np.clip(R[..., None] * (1 + ca) - r[..., None] + 1, 0, 1) * ((cqs < -0.25) & mn)[..., None]
+            g = cov * (rimw / np.maximum(cq * cq, 0.25))[..., None]
+            nC += N[..., :3] * g
+            nW += N[..., 3:4] * g
+            nG += N[..., :3] * g[..., 1:2]
+            nA += cov[..., 1] * rn * rn / (nn * np.maximum(cq * cq, 0.25))
+    okf = (accW[..., 1] > 1e-4 * w0) & (c0 >= 0.5)
+    far = np.where(okf[..., None], accC / np.maximum(accW, 1e-9), half)
+    far = np.concatenate([far * okf[..., None], okf[..., None].astype(float)], axis=2)   # premultiplicado por validez
+    # delante del enfoque: lo que tapa (media de lo que no esta delante en una zona del tamano del desenfoque)
+    Bk = lod(backP, uv0x, uv0y, np.log2(np.maximum(rn, 1.0)))
+    vb = np.clip(Bk[..., 3] * 4, 0, 1) * (s < -0.25)
+    bcol = Bk[..., :3] / np.maximum(Bk[..., 3:4], 1e-4)
+    far = np.where((s < -0.25)[..., None], np.concatenate([bcol * vb[..., None], vb[..., None]], axis=2), far)
+    na = np.clip(nA, 0, 1)
+    ncol = np.where(nW > 1e-6 * nW[..., 1:2], nC / np.maximum(nW, 1e-9), nG / np.maximum(nW[..., 1:2], 1e-9))
+    near = np.concatenate([ncol * na[..., None], na[..., None]], axis=2)   # premultiplicado
+    # CS_Filter: 3x3 de tienda, las dos capas premultiplicadas
+    accF, accN = np.zeros_like(far), np.zeros_like(near)
     for oy in (-1, 0, 1):
         for ox in (-1, 0, 1):
-            qy = np.clip(hy + oy, 0, hh - 1)
-            qx = np.clip(hx + ox, 0, hw - 1)
-            w = ((2 if ox == 0 else 1) * (2 if oy == 0 else 1)) / (1 + np.abs(hc[qy, qx] - hc))
-            acc += b4[qy, qx] * w[..., None]
-            ws += w
-    f4 = acc / ws[..., None]
-    out[m], outa[m] = f4[m][:, :3], f4[m][:, 3]
-    # PS_Composite (ampliacion bilateral)
-    u = (xs + 0.5) / W * hw - 0.5
-    v = (ys + 0.5) / H * hh - 0.5
-    bx, by = np.floor(u).astype(int), np.floor(v).astype(int)
-    fx, fy = u - bx, v - by
-    acc = np.zeros((H, W, 4))
-    ws = np.zeros((H, W))
-    o4 = np.concatenate([out, outa[..., None]], axis=2)
-    for ox, oy in ((0, 0), (1, 0), (0, 1), (1, 1)):
-        qx = np.clip(bx + ox, 0, hw - 1)
-        qy = np.clip(by + oy, 0, hh - 1)
-        wb = (fx if ox else 1 - fx) * (fy if oy else 1 - fy)
-        w = (wb + 1e-3) / (1 + np.abs(hc[qy, qx] - coc))
-        acc += o4[qy, qx] * w[..., None]
-        ws += w
-    b = acc / ws[..., None]
-    t = np.maximum(np.clip(np.abs(coc) - 0.5, 0, 1), b[..., 3])
-    res = color * (1 - t[..., None]) + b[..., :3] * t[..., None]
+            qy, qx = np.clip(hy + oy, 0, hh - 1), np.clip(hx + ox, 0, hw - 1)
+            wt = (2 if ox == 0 else 1) * (2 if oy == 0 else 1) / 16.0
+            accF += far[qy, qx] * wt
+            accN += near[qy, qx] * wt
+    far, near = accF, accN
+    # PS_Composite
+    uu, vv = (xs + 0.5) / W, (ys + 0.5) / H
+    x, y = uu * hw - 0.5, vv * hh - 0.5
+    bx, by = np.floor(x).astype(int), np.floor(y).astype(int)
+    fx, fy = x - bx, y - by
+    fb = bil(far, uu, vv)
+    fa = fb[..., 3]
+    farU = fb[..., :3] / np.maximum(fa, 1e-4)[..., None]
+    # detras del enfoque: el fondo desenfocado; delante: el fondo reconstruido (lo que tapa el borde desenfocado)
+    tf = np.where(coc > 0, np.clip(coc - 0.5, 0, 1), np.clip(-coc - 0.5, 0, 1)) * np.clip(fa * 4, 0, 1)
+    base = color * (1 - tf[..., None]) + farU * tf[..., None]
+    nb = bil(near, uu, vv)
+    a = np.clip(nb[..., 3], 0, 1)
+    nc = nb[..., :3] / np.maximum(nb[..., 3:4], 1e-4)
+    res = base * (1 - a[..., None]) + nc * a[..., None]
+    t = np.maximum(tf, a)
     if L['glow'] > 0.001:
         # aproximacion del halo: la imagen a media resolucion ampliada (el shader toma 4 muestras bilineales)
         soft = np.repeat(np.repeat(half, 2, 0), 2, 1)[:H, :W]
@@ -250,6 +318,35 @@ def escena_discos(W=640, H=360):
             col[y - 1:y + 1, x - 1:x + 1] = [40, 36, 30]
     return col, dist
 
+
+
+def escena_cerca(W=640, H=360):
+    """Como el video del usuario (FOV 3 grados): dos piernas a 26,5 m delante, una fila de personas enfocadas a 207 m,
+    un arbol a 800 m con hojas muy contrastadas, cielo claro y suelo."""
+    rng = np.random.default_rng(3)
+    ys, xs = np.mgrid[0:H, 0:W]
+    col = np.zeros((H, W, 3)) + np.array([1.6, 1.7, 1.8])
+    dist = np.full((H, W), 20000.0)
+    tree = ((xs - W * 0.62) / (W * 0.2)) ** 2 + ((ys - H * 0.35) / (H * 0.3)) ** 2 < 1
+    leaf = rng.random((H, W)) < 0.55
+    col[tree] = np.where(leaf[tree][:, None], [0.05, 0.12, 0.08], [1.2, 1.3, 1.3])
+    dist[tree] = 800.0
+    gr = ys > H * 0.6
+    col[gr] = [0.35, 0.32, 0.28]
+    dist[gr] = np.clip(207.0 * (H * 0.6) / np.maximum(ys[gr] - H * 0.6 + 1, 1) * 0.05, 30, 3000) + 0 * ys[gr]
+    for i in range(7):                                       # personas a 207 m
+        cx = int(W * (0.12 + i * 0.12))
+        body = (np.abs(xs - cx) < W * 0.018) & (ys > H * 0.32) & (ys < H * 0.6)
+        head = (xs - cx) ** 2 + (ys - H * 0.29) ** 2 < (W * 0.012) ** 2
+        col[body] = [0.06, 0.07, 0.2]
+        col[body & (ys % 6 < 2)] = [0.5, 0.1, 0.1]
+        col[head] = [0.9, 0.6, 0.45]
+        dist[body | head] = 207.0
+    for cx in (0.18, 0.36):                                  # piernas a 26,5 m
+        leg = np.abs(xs - W * cx) < W * 0.06 - (ys / H) * W * 0.02
+        col[leg] = [0.04, 0.05, 0.16]
+        dist[leg] = 26.5
+    return col, dist
 
 def lente_k(W, S, fov_deg=20.0, fnum=2.0, sensor_mm=36.0, strength=1.0):
     """Mismo calculo que CS_Focus: k de la lente para un FOV horizontal y un numero f."""

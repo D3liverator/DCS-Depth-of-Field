@@ -186,7 +186,7 @@ else:
                and P3.get('Mi lente', {}).get('blades') == 5, 'descarga LensDOF_perfiles.cfg con el cambio y el perfil nuevo')
             # abrir un archivo propio
             pg.set_input_files('#archivo', files=[{'name': 'LensDOF.cfg', 'mimeType': 'text/plain',
-                                                   'buffer': open(os.path.join(LENS, 'LensDOF.cfg'), 'rb').read().replace(b'fnumber      = 4.0', b'fnumber      = 8.0')}])
+                                                   'buffer': open(os.path.join(LENS, 'LensDOF.cfg'), 'rb').read().replace(b'fnumber      = 0 ', b'fnumber      = 8.0')}])
             pg.wait_for_timeout(300)
             ok(pg.input_value('.row[data-k=fnumber] input[type=number]') == '8.0' or pg.input_value('.row[data-k=fnumber] input[type=number]') == '8',
                'abrir LensDOF.cfg propio')

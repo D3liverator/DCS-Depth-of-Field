@@ -129,6 +129,28 @@ try:
         except Exception:
             pass
 
+    # dos capas: con el enfoque fijo en el fondo, el avion (30 m) es primer plano y su desenfoque se extiende por fuera
+    # de su silueta; con el enfoque en el avion, el fondo desenfocado no recoge el color del avion (sin halo)
+    if imgs.get(0) is not None and imgs.get(1) is not None:
+        a0, a1 = imgs[0], imgs[1]                     # sin efecto / enfocado en el avion (x 96-198, y 72-111)
+        azul = lambda im, x0, x1: (im[80:104, x0:x1, 2] - im[80:104, x0:x1, 0]).mean()
+        cerca = azul(a1, 88, 94) - azul(a0, 88, 94)
+        lejos = azul(a1, 40, 60) - azul(a0, 40, 60)
+        ok(abs(cerca - lejos) < 2.5, 'sin halo: el fondo junto al avion enfocado no toma su color (%.1f frente a %.1f)'
+           % (cerca, lejos))
+        borde = np.abs(np.diff(a1[90, 90:102].mean(axis=1))).max()
+        ok(borde > 30, 'el borde del avion enfocado sigue nitido (salto %.0f)' % borde)
+    pn, _ = dibujar('cerca', 2, strength=100, max_radius=5, sensor_mm=100, focus_manual=5000, **sinfx)
+    if pn is not None and imgs.get(0) is not None:
+        a0 = imgs[0]
+        br = lambda im, x0, x1: (im[80:104, x0:x1, 2] - im[80:104, x0:x1, 0]).mean()   # azul - rojo (el avion es azul)
+        fuera = br(pn, 86, 94) - br(a0, 86, 94)
+        ok(fuera > 8, 'primer plano: el avion desenfocado se extiende por fuera de su silueta (+%.1f de azul)' % fuera)
+        dentro = br(a0, 96, 104) - br(pn, 96, 104)
+        ok(dentro > 12, 'primer plano: por dentro del borde del avion se ve el fondo (-%.1f de azul)' % dentro)
+        lejos = abs(br(pn, 40, 60) - br(a0, 40, 60))
+        ok(lejos < 2, 'primer plano: lejos del avion el fondo enfocado no cambia (%.1f)' % lejos)
+
     # efectos de lente (perfil Anamorfico): sin efectos frente a efectos al doble
     f0, _ = dibujar('fx0', 2, profile='Anamorfico', strength=100, max_radius=5, **sinfx)
     f1, log1 = dibujar('fx1', 2, profile='Anamorfico', strength=100, max_radius=5, vignette=2, ca_lateral=2, flare=2, breathing=2)
@@ -144,8 +166,8 @@ try:
         vt = (f1[0:20, 250:268].mean() - f0[0:20, 250:268].mean()) if True else 0
         ok(hz > 3.0, 'raya anamorfica: la luz se alarga en horizontal (+%.1f)' % hz)
         ok(vt < hz * 0.5, 'raya anamorfica: no en vertical (+%.1f)' % vt)
-        # la raya no tiene huecos: a la izquierda de la luz el brillo baja sin saltos
-        prof = (f2[38, 120:250] - f0[38, 120:250]).mean(axis=1)
+        # la raya no tiene huecos: a la izquierda de la luz (y fuera de su disco desenfocado) el brillo baja sin saltos
+        prof = (f2[38, 120:244] - f0[38, 120:244]).mean(axis=1)
         salto = np.abs(np.diff(prof)).max()
         ok(salto < 6.0, 'raya anamorfica continua (salto maximo %.1f entre pixeles)' % salto)
         # un reflejo grande y muy claro (como el sol en la cabina) no da destellos: debajo de el no cambia

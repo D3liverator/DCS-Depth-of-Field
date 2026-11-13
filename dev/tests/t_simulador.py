@@ -87,11 +87,39 @@ a, b = B.params(P['Helios 44-2'], 0), B.params(P['Helios 44-2'], 8)
 ok(b['cat'] < a['cat'] and b['glow'] < a['glow'] and b['round'] <= a['round'], 'Helios 44-2: menos caracter a f/8')
 ok(B.params(P['Trioplan 100'], 1.4)['f'] == 2.8, 'el numero f no baja de la apertura maxima del perfil')
 
+# primer plano y fondo por separado (como el video del usuario: FOV 3 grados, piernas a 26,5 m, personas a 207 m)
+col, dist = B.escena_cerca(320, 180)
+H, W = dist.shape
+L = B.params(P['Moderno'], 2.0)
+img, coc = B.render(col, dist, L, 207.0, B.lente_k(W, 207.0, fov_deg=3.0, fnum=2.0), maxR=0.05 * W, samples=32)
+ok(np.isfinite(img).all(), 'escena cercana: sin NaN')
+leg = dist == 26.5
+y = 20                                            # fila con cielo a los dos lados de la primera pierna
+xs_ = np.nonzero(leg[y])[0]
+x0 = xs_.min()
+cielo = img[y, x0 - 30:x0 - 22, 1].mean()
+borde = img[y, x0 - 5:x0 - 1, 1].mean()
+ok(borde < 0.72 * cielo, 'primer plano: la pierna desenfocada se extiende sobre el cielo (%.2f frente a %.2f)' % (borde, cielo))
+dentro = img[y, x0 + 1:x0 + 4, 1].mean()
+ok(dentro > col[y, x0 + 2, 1] + 0.6, 'primer plano: por dentro del borde se ve el cielo de detras (%.2f)' % dentro)
+per = (dist == 207.0) & ~np.roll(leg, 12, 1) & ~np.roll(leg, -12, 1) & ~leg
+per &= np.roll(per, 2, 0) & np.roll(per, -2, 0) & np.roll(per, 2, 1) & np.roll(per, -2, 1)
+d = np.abs(img[per] - col[per]).max()
+ok(d < 0.05, 'las personas enfocadas no cambian (dif. %.3f)' % d)
+# sin halo: el cielo junto a una persona enfocada no toma su color (azul oscuro)
+cx = int(W * (0.12 + 6 * 0.12))
+ok(abs(img[100, cx + 7, 0] - img[100, cx + 20, 0]) < 0.05, 'sin halo junto a lo enfocado (%.2f frente a %.2f)'
+   % (img[100, cx + 7, 0], img[100, cx + 20, 0]))
+
 # el simulador sigue al hlsl
 hlsl = open(os.path.join(B.LENS, 'lensdof.hlsl')).read()
 for frag in ('float2 e = float2(dir.x * lSqueeze, dir.y);', 'float m = th - seg * floor(th / seg) - seg * 0.5;',
-             'float2 c2 = -sp * lCatEye;', '* 1.8 / sqrt((float)n), 3.0) * 0.5', '(float)n / (3.14159265 * rk * rk)',
-             'smoothstep(0.6, 1.0, rn) * 2.0', 'saturate(log2(1.0 + lumOf(c)) - 1.0)', '(1.0 - saturate(t))'):
+             'float2 c2 = -sp * lCatEye;', 'rad / 24.0)), n0, min(256, 3 * n0))', 'rad * 1.7724539 / sqrt((float)n)',
+             '(float)nf / (3.14159265 * c0 * c0 * max(c0 * c0, 0.25))', 'float ce = min(max(cqs, 0.0), c0);',
+             'smooth01(0.6, 1.0, r / max(R, 1.0e-3)) * 2.0', 'saturate(log2(1.0 + lumOf(c)) - 1.0)',
+             'nA += cov.g * rn * rn / ((float)nn * max(cq * cq, 0.25));', 'log2(max(rn, 1.0))', 'saturate(B.a * 4.0)',
+             'float wb = 1.0 - smooth01(0.25, 1.0, -s);', 'float gap = length(float2(max(abs(dx) - 1, 0), max(abs(dy) - 1, 0)))',
+             '(1.0 - saturate(t))'):
     ok(frag in hlsl, 'hlsl: ' + frag)
 src = open(os.path.join(AQUI, '..', 'native', 'lensdof.c')).read()
 for frag in ('clampf(1.0f - st / 2.5f, 0.0f, 1.0f)', 'clampf(1.0f - st / 3.0f, 0.0f, 1.0f)',

@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.5.3
+# DCS-Depth-of-Field v0.6.0
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -67,7 +67,15 @@ Touch Portal recibe además el perfil, el número f, la distancia enfocada y de 
 
 Como una lente de verdad: depende del FOV (con FOV pequeño, teleobjetivo, desenfoca mucho más), del número f (`fnumber`:
 menor = menos zona enfocada) y de la distancia al punto enfocado. `strength` multiplica el efecto si quieres exagerarlo o
-suavizarlo, y `max_radius` pone un tope.
+suavizarlo, y `max_radius` pone un tope (hasta el 10 % del ancho de la imagen).
+
+El paquete viene con `fnumber = 0`: cada perfil a su apertura máxima, que es donde mejor se ve su carácter. Con FOV
+grande (gran angular) el desenfoque real es pequeño y todos los perfiles se parecen; con zoom (FOV pequeño) los discos
+crecen y se nota la forma de cada lente, sobre todo en las luces pequeñas y los reflejos.
+
+Lo que está delante del punto enfocado se desenfoca **por encima** de lo enfocado, como en una cámara: un ala o una
+persona desenfocada en primer plano se extiende más allá de su silueta y deja ver lo que tapa. Lo que está detrás no se
+extiende sobre lo enfocado (sin halos).
 
 ### Perfiles de lente
 
@@ -160,11 +168,11 @@ pulsar Ctrl+Mayús+F10.
 | `enabled` | 1 | 1 = efecto encendido |
 | `debug` | 0 | Modo de depuración (0 normal, 1 mapa, 2 solo copia, 3 calcula sin escribir, 4 solo detecta) |
 | `profile` | Moderno | Perfil de lente (ver arriba) |
-| `fnumber` | 4.0 | Número f de la lente (0 = plena apertura del perfil) |
+| `fnumber` | 0 | Número f de la lente (0 = plena apertura del perfil) |
 | `sensor_mm` | 36 | Ancho del sensor en mm (36 = formato completo; con el FOV da la distancia focal) |
 | `strength` | 1.0 | Multiplicador artístico del desenfoque (1 = lente real) |
-| `max_radius` | 1.0 | Radio máximo del desenfoque, en % del ancho de la imagen |
-| `samples` | 64 | Muestras del bokeh (calidad / coste) |
+| `max_radius` | 5.0 | Radio máximo del desenfoque, en % del ancho de la imagen (hasta 10) |
+| `samples` | 64 | Muestras del bokeh (calidad / coste); con discos grandes se usan hasta el triple |
 | `focus_mode` | 1 | 0 = centro; 1 = modelo más próximo al centro; 2 = modelo más cercano a la cámara |
 | `focus_area` | 0.6 | Alto de la zona donde se buscan modelos (fracción del alto de la imagen) |
 | `focus_manual` | 0 | Enfoque fijo en metros (0 = automático) |

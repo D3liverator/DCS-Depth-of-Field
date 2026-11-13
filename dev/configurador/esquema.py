@@ -18,8 +18,8 @@ AJUSTES = [
         dict(k='fnumber', t='num', min=0, max=32, step=0.1, label='Número f', desc='Menor = menos zona enfocada. 0 = plena apertura del perfil. Ctrl+Mayús+F7 / F8 abren y cierran un paso.'),
         dict(k='sensor_mm', t='num', min=10, max=70, step=1, label='Ancho del sensor (mm)', desc='Con el FOV da la distancia focal. 36 = formato completo.'),
         dict(k='strength', t='num', min=0, max=20, step=0.05, label='Fuerza', desc='Multiplicador artístico: 1 = lente real. A las distancias de un airshow la lente real desenfoca poco: súbela para exagerar.'),
-        dict(k='max_radius', t='num', min=0.1, max=5, step=0.1, label='Radio máximo (%)', desc='Tope del desenfoque, en % del ancho de la imagen.'),
-        dict(k='samples', t='int', min=8, max=256, step=8, label='Muestras del bokeh', desc='Calidad frente a coste en la GPU.'),
+        dict(k='max_radius', t='num', min=0.1, max=10, step=0.1, label='Radio máximo (%)', desc='Tope del desenfoque, en % del ancho de la imagen (hasta 10).'),
+        dict(k='samples', t='int', min=8, max=256, step=8, label='Muestras del bokeh', desc='Calidad frente a coste en la GPU. Con discos grandes se usan hasta el triple.'),
     ]),
     ('Enfoque', 'Dónde enfoca', [
         dict(k='focus_mode', t='choice', opts=[(0, 'Centro de la imagen'), (1, 'Modelo más próximo al centro'), (2, 'Modelo más cercano a la cámara')], label='Enfoque automático',

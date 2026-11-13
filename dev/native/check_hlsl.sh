@@ -7,7 +7,7 @@ H="$AQUI/../../es/DCS-Depth-of-Field/Scripts/LensDOF/lensdof.hlsl"
 command -v glslangValidator >/dev/null 2>&1 || { echo "aviso: sin glslangValidator, no se comprueban los shaders"; exit 0; }
 T="$(mktemp -d)"
 for ms in 1 2 4; do
-  for e in CS_Focus:comp CS_Down:comp CS_Pre:comp CS_Bokeh:comp CS_Filter:comp CS_Bright:comp CS_Streak:comp CS_GBlur:comp CS_SunReduce:comp VS_Full:vert PS_Composite:frag; do
+  for e in CS_Focus:comp CS_Down:comp CS_Pre:comp CS_TileMax:comp CS_TileDilate:comp CS_Bokeh:comp CS_Filter:comp CS_Bright:comp CS_Streak:comp CS_GBlur:comp CS_SunReduce:comp VS_Full:vert PS_Composite:frag; do
     if ! glslangValidator -D -e "${e%%:*}" -S "${e##*:}" -DMSAA_SAMPLES=$ms --hlsl-iomap -V "$H" -o "$T/x.spv" >"$T/log" 2>&1; then
       echo "ERROR en ${e%%:*} (MSAA $ms):"; cat "$T/log"; rm -rf "$T"; exit 1
     fi

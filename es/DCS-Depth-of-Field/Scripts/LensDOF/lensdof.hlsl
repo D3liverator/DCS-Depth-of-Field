@@ -8,15 +8,16 @@
 // Pasos (los lanza la DLL justo antes del tone mapping de DCS, sobre la imagen HDR):
 //   CS_Focus     un grupo de 16x12 hilos: punto de enfoque (stencil: modelos), suavizado, rango de distancias
 //   CS_Down      media resolucion: color medio y desenfoque (CoC con signo) de cada bloque de 2x2
-//   CS_Pre       media resolucion: reparte cada punto en el hueco entre muestras (sin grano ni puntos en los discos)
-//   CS_Bokeh     media resolucion: desenfoque por recogida con la forma del perfil de lente (lo de detras no tapa lo
-//                de delante)
-//   CS_Filter    media resolucion: quita grano del bokeh (3x3 que respeta la profundidad)
+//   CS_Pre       media resolucion: capas de detras, de delante y de lo que no esta delante (la DLL hace sus piramides)
+//   CS_TileMax   mosaicos de 16x16: radio maximo del primer plano;  CS_TileDilate: el que llega desde los vecinos
+//   CS_Bokeh     media resolucion: desenfoque por recogida en dos capas (fondo y primer plano) con la forma del
+//                perfil de lente; el primer plano se extiende por encima de lo enfocado
+//   CS_Filter    media resolucion: 3x3 sobre las dos capas
 //   CS_Bright    media resolucion: luces fuertes (para los destellos)
 //   CS_Streak    media resolucion: raya horizontal de las luces (dos pasadas)
 //   CS_GBlur     media resolucion: imagen difuminada (entorno de las luces), horizontal y vertical
 //   CS_SunReduce un grupo: posicion del sol (gSunDirV), brillo y color de su luz (fantasmas)
-//   PS_Composite resolucion completa: ampliacion bilateral y mezcla con la imagen nitida; respiracion de foco,
+//   PS_Composite resolucion completa: ampliacion de las dos capas y mezcla con la imagen nitida; respiracion de foco,
 //                aberracion cromatica lateral, vineteo y destellos
 // Definiciones que pone la DLL: MSAA_SAMPLES (1, 2, 4, 8) y, si C6_TRANSPOSE, matrices traspuestas.
 // ===========================================================================
@@ -120,13 +121,21 @@ float loadDepth(int2 p) { return tDepth.Load(int3(p, 0)); }
 uint loadStencil(int2 p) { return tStencil.Load(int3(p, 0)).g; }
 #endif
 Texture2D<float4> tHalf  : register(t2);	// media resolucion: rgb color, a = CoC con signo (px completos)
-Texture2D<float4> tBokeh : register(t4);	// media resolucion: rgb bokeh, a = cobertura de lo de delante
-Texture2D<float4> tPre   : register(t6);	// media resolucion: color prefiltrado para la recogida
+Texture2D<float4> tBokeh : register(t4);	// media resolucion: fondo desenfocado, premultiplicado (rgb * a, a = valido)
+Texture2D<float4> tNear  : register(t6);	// media resolucion: primer plano desenfocado, premultiplicado (a = cobertura)
 Texture2D<float4> tFlare : register(t7);	// media resolucion: raya de las luces fuertes (CS_Bright + CS_Streak)
+// piramides (niveles de detalle, GenerateMips) de media resolucion, premultiplicadas (rgb * w, w):
+Texture2D<float4> tFarP  : register(t8);	// lo de detras del enfoque
+Texture2D<float4> tNearP : register(t9);	// lo de delante del enfoque
+Texture2D<float4> tBackP : register(t10);	// todo lo que no esta delante (para reconstruir lo que tapa el primer plano)
+Texture2D<float>  tTile  : register(t11);	// mosaicos: radio del primer plano que llega a cada uno (px de media resolucion)
 SamplerState sLinear : register(s0);
 
 RWTexture2D<float4> uHalf  : register(u1);
 RWTexture2D<float4> uBokeh : register(u2);
+RWTexture2D<float4> uNear  : register(u3);
+RWTexture2D<float4> uBack  : register(u4);
+RWTexture2D<float>  uTile  : register(u5);
 
 // tipo de superficie en el stencil de DCS (common/stencil.hlsl): bits 3-5; 1 = modelo
 #define STENCIL_COMPOSITION_MASK  (7 << 3)
@@ -328,38 +337,37 @@ void CS_Down(uint3 id : SV_DispatchThreadID)
 	uHalf[id.xy] = float4(col * 0.25, cmin);
 }
 
-// ----- CS_Bokeh: desenfoque a media resolucion -------------------------------------------------------------
-float noiseOf(float2 p)
+// ----- Desenfoque en dos capas ----------------------------------------------------------------------------------
+// Detras del enfoque (fondo) y delante (primer plano) se desenfocan por separado, a media resolucion:
+//   - el fondo recoge, en su propio radio, solo lo que esta detras del enfoque (sin halos de lo enfocado);
+//   - el primer plano recoge en el radio de lo de delante que llega a su mosaico, y su cobertura (alfa) se extiende
+//     por encima de lo enfocado y del fondo, como en una lente real;
+//   - detras de un borde desenfocado de delante se ve lo que tapa: se reconstruye con la media de lo que no esta
+//     delante alrededor (tBackP).
+// Las muestras se toman de piramides (niveles de detalle) al nivel de la separacion entre muestras: con discos grandes
+// no salen rayas ni grano, y sin ruido la imagen es estable de un fotograma a otro.
+#define TILE 16
+
+float smooth01(float a, float b, float x) { float t = saturate((x - a) / (b - a)); return t * t * (3.0 - 2.0 * t); }
+
+// realce de las luces fuertes (pesan mas en el bokeh)
+float highW(float3 c)
 {
-	return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+	return 1.0 + lHighlight * saturate(log2(1.0 + lumOf(c)) - 1.0);
 }
 
-// ----- CS_Pre: prefiltro (5x5 con pesos de tienda, separacion segun el hueco entre muestras de la recogida) --------
-[numthreads(8, 8, 1)]
-void CS_Pre(uint3 id : SV_DispatchThreadID)
+// muestras de la recogida segun el radio (px de media resolucion): mas cuanto mayor es el disco
+int samplesFor(float rad)
 {
-	if (any(id.xy >= (uint2)pHalf)) return;
-	float4 c = tHalf.Load(int3(id.xy, 0));
-	int n = clamp((int)pSamples, 8, 256);
-	float pr = min(abs(c.a) * 0.5 * 1.8 / sqrt((float)n), 3.0) * 0.5;	// separacion de las 5x5 tomas (px de media res.)
-	if (pr < 0.05 || stateAt(0).w < 1.0) { uBokeh[id.xy] = c; return; }
-	float2 inv = 1.0 / pHalf;
-	float2 uv0 = (float2(id.xy) + 0.5) * inv;
-	int2 lim = int2(pHalf) - 1;
-	float3 acc = 0;
-	float wsum = 0;
-	[unroll] for (int y = -2; y <= 2; ++y) {
-		[unroll] for (int x = -2; x <= 2; ++x) {
-			float2 o = float2(x, y) * pr;
-			float cq = tHalf.Load(int3(clamp(int2(id.xy) + int2(round(o)), int2(0, 0), lim), 0)).a;
-			float w = (float)((3 - abs(x)) * (3 - abs(y))) / (1.0 + abs(cq - c.a));
-			acc += tHalf.SampleLevel(sLinear, uv0 + o * inv, 0).rgb * w;
-			wsum += w;
-		}
-	}
-	uBokeh[id.xy] = float4(acc / wsum, c.a);
+	int n0 = clamp((int)pSamples, 8, 256);
+	return clamp((int)((float)n0 * max(1.0, rad / 24.0)), n0, min(256, 3 * n0));
 }
 
+// nivel de detalle: el de la separacion entre muestras (cada muestra resume la zona que le toca)
+float lodFor(float rad, int n)
+{
+	return log2(max(rad * 1.7724539 / sqrt((float)n), 1.0));
+}
 
 float2 mirrorHalf(float2 q)
 {
@@ -368,80 +376,162 @@ float2 mirrorHalf(float2 q)
 	return m - abs(m - q);
 }
 
-// realce de las luces fuertes (pesan mas en el bokeh)
-float highW(float3 c)
+// ----- CS_Pre: las tres capas premultiplicadas (nivel 0 de las piramides; la DLL hace luego GenerateMips) ----------
+[numthreads(8, 8, 1)]
+void CS_Pre(uint3 id : SV_DispatchThreadID)
 {
-	return 1.0 + lHighlight * saturate(log2(1.0 + lumOf(c)) - 1.0);
+	if (any(id.xy >= (uint2)pHalf)) return;
+	float4 c = tHalf.Load(int3(id.xy, 0));
+	float s = c.a * 0.5;						// CoC con signo, px de media resolucion
+	float h = highW(c.rgb);
+	float wf = smooth01(0.25, 1.0, s) * h;
+	float wn = smooth01(0.25, 1.0, -s) * h;
+	float wb = 1.0 - smooth01(0.25, 1.0, -s);
+	uBokeh[id.xy] = float4(c.rgb * wf, wf);
+	uNear[id.xy] = float4(c.rgb * wn, wn);
+	uBack[id.xy] = float4(c.rgb * wb, wb);
 }
 
+// ----- CS_TileMax: radio maximo del primer plano en cada mosaico de TILE x TILE ----------------------------------
+groupshared float gsT[TILE * TILE];
+[numthreads(TILE, TILE, 1)]
+void CS_TileMax(uint3 gid : SV_GroupID, uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
+{
+	int2 p = int2(gid.xy) * TILE + int2(gt.xy);
+	float v = 0.0;
+	if (all(p < int2(pHalf))) v = max(0.0, -tHalf.Load(int3(p, 0)).a * 0.5);
+	gsT[gi] = v;
+	GroupMemoryBarrierWithGroupSync();
+	[unroll] for (uint k = TILE * TILE / 2; k > 0; k >>= 1) {
+		if (gi < k) gsT[gi] = max(gsT[gi], gsT[gi + k]);
+		GroupMemoryBarrierWithGroupSync();
+	}
+	if (gi == 0) uTile[gid.xy] = gsT[0];
+}
+
+// ----- CS_TileDilate: el radio de lo de delante que llega a cada mosaico desde los de alrededor ---------------------
+[numthreads(8, 8, 1)]
+void CS_TileDilate(uint3 id : SV_DispatchThreadID)
+{
+	int2 tn = (int2(pHalf) + TILE - 1) / TILE;
+	if (any(int2(id.xy) >= tn)) return;
+	int kk = min((int)ceil(maxRadiusPx() * 0.5 / (float)TILE), 16);
+	float m = 0.0;
+	[loop] for (int dy = -kk; dy <= kk; ++dy) {
+		[loop] for (int dx = -kk; dx <= kk; ++dx) {
+			int2 q = int2(id.xy) + int2(dx, dy);
+			if (any(q < 0) || any(q >= tn)) continue;
+			float v = tTile.Load(int3(q, 0));
+			float gap = length(float2(max(abs(dx) - 1, 0), max(abs(dy) - 1, 0))) * (float)TILE;
+			if (v > gap) m = max(m, v);
+		}
+	}
+	uTile[id.xy] = m;
+}
+
+// ----- CS_Bokeh: recogida de las dos capas ------------------------------------------------------------------------
 [numthreads(8, 8, 1)]
 void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 {
 	if (any(id.xy >= (uint2)pHalf)) return;
 	float4 ctr = tHalf.Load(int3(id.xy, 0));
-	float rk = stateAt(0).w * 0.5;		// radio de muestreo en px de media resolucion
-	if (rk < 0.5) { uBokeh[id.xy] = float4(ctr.rgb, 0); return; }
-	float c0s = ctr.a * 0.5;			// CoC con signo, px de media resolucion
-	float c0 = abs(c0s);
+	float s = ctr.a * 0.5;					// CoC con signo, px de media resolucion
+	float rn = tTile.Load(int3(id.xy / TILE, 0));	// radio del primer plano que llega aqui
 	float2 sp = screenPos((float2(id.xy) + 0.5) * 2.0);
-	int n = clamp((int)pSamples, 8, 256);
-	float3 pc = tPre.Load(int3(id.xy, 0)).rgb;
-	// el centro representa 1 px y cada muestra pi*rk^2/n px (si no, la luz queda como un punto en el centro del disco)
-	float w0 = highW(pc) / max(c0 * c0, 0.25) * (float)n / (3.14159265 * rk * rk);
-	float3 accC = pc * w0;
-	float3 accW = w0;
-	float wf = 0.0;
-	float rot = 6.2831853 * noiseOf((float2)id.xy);
-	int2 lim = int2(pHalf) - 1;
 	float2 inv = 1.0 / pHalf;
-	[loop] for (int i = 0; i < n; ++i) {
-		float fk = (float)i + 0.5;
-		float r = rk * sqrt(fk / (float)n);
-		float a = fk * 2.39996323 + rot;
-		float2 dir = float2(cos(a), sin(a));
-		float2 fq = mirrorHalf(float2(id.xy) + dir * r);	// en los bordes, espejo (no amontona muestras en el borde)
-		int2 q = clamp(int2(round(fq)), int2(0, 0), lim);
-		float cqs = tHalf.Load(int3(q, 0)).a * 0.5;
-		float3 sc = tPre.SampleLevel(sLinear, (fq + 0.5) * inv, 0).rgb;
-		float cq = abs(cqs);
-		// lo que esta detras del centro no puede desenfocarse por encima de el
-		float ce = (cqs > c0s) ? min(cq, c0) : cq;
-		// forma del disco de la luz q vista desde este pixel (direccion de q hacia aqui = -dir)
-		float R = ce * shapeR(-dir, sp);
-		float rimK = (cqs < 0.0) ? lRimFront : lRimBack;
-		float rn = r / max(R, 1.0e-3);
-		float base = (1.0 + rimK * smoothstep(0.6, 1.0, rn) * 2.0) * highW(sc) / max(ce * ce, 0.25);
-		// aberracion cromatica: el borde verde es mayor detras, el rojo y el azul delante
-		float3 ca = lCA * ((cqs < 0.0) ? float3(1.0, -1.0, 1.0) : float3(-1.0, 1.0, -1.0));
-		float3 w = saturate(R * (1.0 + ca) - r + 1.0) * base;
-		accC += sc * w;
-		accW += w;
-		if (cqs < c0s - 0.5 && ce > 1.0) wf += w.g;	// cobertura de lo desenfocado de delante
+	float2 uv0 = (float2(id.xy) + 0.5) * inv;
+	int2 lim = int2(pHalf) - 1;
+	if (stateAt(0).w < 1.0) { uBokeh[id.xy] = 0; uNear[id.xy] = 0; return; }
+
+	// fondo: radio propio
+	float4 far = 0;
+	float c0 = (s >= 0.5) ? s : 0.0;
+	if (c0 >= 0.5) {
+		int nf = samplesFor(c0);
+		float Lf = lodFor(c0, nf);
+		float4 F0 = tFarP.Load(int3(id.xy, 0));
+		// el centro representa 1 px y cada muestra pi*c0^2/n px (si no, la luz queda como un punto en el centro del disco)
+		float w0 = (float)nf / (3.14159265 * c0 * c0 * max(c0 * c0, 0.25));
+		float3 accC = F0.rgb * w0;
+		float3 accW = F0.a * w0;
+		[loop] for (int i = 0; i < nf; ++i) {
+			float fk = (float)i + 0.5;
+			float r = c0 * sqrt(fk / (float)nf);
+			float a = fk * 2.39996323;
+			float2 dir = float2(cos(a), sin(a));
+			float2 fq = mirrorHalf(float2(id.xy) + dir * r);	// en los bordes, espejo
+			float cqs = tHalf.Load(int3(clamp(int2(round(fq)), int2(0, 0), lim), 0)).a * 0.5;
+			float ce = min(max(cqs, 0.0), c0);			// lo de detras no se desenfoca por encima
+			float4 F = tFarP.SampleLevel(sLinear, (fq + 0.5) * inv, Lf);
+			float R = ce * shapeR(-dir, sp);			// forma del disco de la luz q vista desde aqui
+			float rimw = 1.0 + lRimBack * smooth01(0.6, 1.0, r / max(R, 1.0e-3)) * 2.0;
+			// aberracion cromatica: detras, el borde verde es mayor
+			float3 g = saturate(R * (1.0 + lCA * float3(-1.0, 1.0, -1.0)) - r + 1.0) * (rimw / max(ce * ce, 0.25));
+			accC += F.rgb * g;
+			accW += F.a * g;
+		}
+		if (accW.g > 1.0e-4 * w0) far = float4(accC / max(accW, 1.0e-9), 1.0);
+	} else if (s < -0.25) {
+		// delante: lo que tapa (media de lo que no esta delante en una zona del tamano del desenfoque)
+		float4 B = tBackP.SampleLevel(sLinear, uv0, log2(max(rn, 1.0)));
+		far = float4(B.rgb / max(B.a, 1.0e-4), saturate(B.a * 4.0));
 	}
-	uBokeh[id.xy] = float4(accC / max(accW, 1.0e-6), saturate(wf / max(accW.g, 1.0e-6)));
+	uBokeh[id.xy] = float4(far.rgb * far.a, far.a);
+
+	// primer plano: radio de lo de delante que llega a este mosaico
+	float4 nr = 0;
+	if (rn >= 0.5) {
+		int nn = samplesFor(rn);
+		float Ln = lodFor(rn, nn);
+		float3 nC = 0, nW = 0, nG = 0;
+		float nA = 0.0;
+		[loop] for (int i = 0; i < nn; ++i) {
+			float fk = (float)i + 0.5;
+			float r = rn * sqrt(fk / (float)nn);
+			float a = fk * 2.39996323;
+			float2 dir = float2(cos(a), sin(a));
+			float2 fq = mirrorHalf(float2(id.xy) + dir * r);
+			float cqs = tHalf.Load(int3(clamp(int2(round(fq)), int2(0, 0), lim), 0)).a * 0.5;
+			if (cqs >= -0.25) continue;
+			float cq = -cqs;
+			float4 N = tNearP.SampleLevel(sLinear, (fq + 0.5) * inv, Ln);
+			float R = cq * shapeR(-dir, sp);
+			float rimw = 1.0 + lRimFront * smooth01(0.6, 1.0, r / max(R, 1.0e-3)) * 2.0;
+			// aberracion cromatica: delante, el borde rojo y azul son mayores
+			float3 cov = saturate(R * (1.0 + lCA * float3(1.0, -1.0, 1.0)) - r + 1.0);
+			float3 g = cov * (rimw / max(cq * cq, 0.25));
+			nC += N.rgb * g;
+			nW += N.a * g;
+			nG += N.rgb * g.g;
+			// cobertura: cada muestra representa pi*rn^2/n px y la luz de q se reparte en pi*cq^2 px
+			nA += cov.g * rn * rn / ((float)nn * max(cq * cq, 0.25));
+		}
+		float3 ncol = nC / max(nW, 1.0e-9);
+		float3 ncg = nG / max(nW.g, 1.0e-9);
+		ncol = float3(nW.r > 1.0e-6 * nW.g ? ncol.r : ncg.r, ncol.g, nW.b > 1.0e-6 * nW.g ? ncol.b : ncg.b);
+		float al = saturate(nA);
+		if (nW.g > 1.0e-9) nr = float4(ncol * al, al);
+	}
+	uNear[id.xy] = nr;
 }
 
-// ----- CS_Filter: quita grano (3x3 que solo mezcla vecinos con desenfoque parecido) ------------------------
+// ----- CS_Filter: quita lo que queda de grano (3x3 de tienda sobre las dos capas premultiplicadas) ----------------
 [numthreads(8, 8, 1)]
 void CS_Filter(uint3 id : SV_DispatchThreadID)
 {
 	if (any(id.xy >= (uint2)pHalf)) return;
-	float4 b0 = tBokeh.Load(int3(id.xy, 0));
-	float c0 = tHalf.Load(int3(id.xy, 0)).a;
-	if (abs(c0) < 1.5 || stateAt(0).w < 1.0) { uBokeh[id.xy] = b0; return; }
 	int2 lim = int2(pHalf) - 1;
-	float4 acc = 0;
-	float wsum = 0;
+	float4 accF = 0, accN = 0;
 	[unroll] for (int y = -1; y <= 1; ++y) {
 		[unroll] for (int x = -1; x <= 1; ++x) {
 			int2 q = clamp(int2(id.xy) + int2(x, y), int2(0, 0), lim);
-			float cq = tHalf.Load(int3(q, 0)).a;
-			float w = ((x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0)) / (1.0 + abs(cq - c0));
-			acc += tBokeh.Load(int3(q, 0)) * w;
-			wsum += w;
+			float w = ((x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0)) / 16.0;
+			accF += tBokeh.Load(int3(q, 0)) * w;
+			accN += tNear.Load(int3(q, 0)) * w;
 		}
 	}
-	uBokeh[id.xy] = acc / wsum;
+	uBokeh[id.xy] = accF;
+	uNear[id.xy] = accN;
 }
 
 // ----- Destellos: luces fuertes, raya horizontal y fantasmas ---------------------------------------------------
@@ -599,38 +689,26 @@ VSOut VS_Full(uint vid : SV_VertexID)
 	return o;
 }
 
-// ampliacion bilateral: de los 4 texeles de media resolucion pesan mas los de desenfoque parecido al del pixel
-float4 bokehAt(float2 uv, float cs)
-{
-	float2 hp = uv * pHalf - 0.5;
-	int2 b = int2(floor(hp));
-	float2 f = hp - floor(hp);
-	int2 lim = int2(pHalf) - 1;
-	float4 acc = 0;
-	float wsum = 0;
-	[unroll] for (int j = 0; j < 4; ++j) {
-		int2 o = int2(j & 1, j >> 1);
-		int2 q = clamp(b + o, int2(0, 0), lim);
-		float wb = ((o.x != 0) ? f.x : 1.0 - f.x) * ((o.y != 0) ? f.y : 1.0 - f.y);
-		float cq = tHalf.Load(int3(q, 0)).a;
-		float w = (wb + 1.0e-3) / (1.0 + abs(cq - cs));
-		acc += tBokeh.Load(int3(q, 0)) * w;
-		wsum += w;
-	}
-	return acc / wsum;
-}
-
-// desenfoque en un punto de la imagen (uv); con uv en el centro de un pixel es la imagen tal cual en lo enfocado
+// desenfoque en un punto de la imagen (uv); con uv en el centro de un pixel es la imagen tal cual en lo enfocado.
+// t = cuanto se ha cambiado (0 = nada: lo enfocado sin primer plano encima)
 float3 dofAt(float2 uv, float4 st, float maxR, out float t)
 {
 	int2 p = clamp(int2(uv * pSize), int2(0, 0), int2(pSize) - 1);
 	float cs = cocAt(distAt(p), float2(p) + 0.5, st.x, st.z, maxR);
 	float3 sharp = tColor.SampleLevel(sLinear, uv, 0).rgb;
-	float4 b = bokehAt(uv, cs);
-	t = max(saturate(abs(cs) - 0.5), b.a);
-	if (st.w < 0.5) t = 0.0;
-	float3 o = lerp(sharp, b.rgb, saturate(t));
-	float g = (st.w > 0.5) ? lGlow : 0.0;
+	t = 0.0;
+	if (st.w < 0.5) return sharp;
+	// fondo (detras del enfoque) o, delante, lo que tapa el borde desenfocado del primer plano
+	float4 fb = tBokeh.SampleLevel(sLinear, uv, 0);
+	float3 farC = fb.rgb / max(fb.a, 1.0e-4);
+	float tf = saturate(abs(cs) - 0.5) * saturate(fb.a * 4.0);
+	float3 o = lerp(sharp, farC, tf);
+	// primer plano (premultiplicado): se extiende por encima de todo
+	float4 nb = tNear.SampleLevel(sLinear, uv, 0);
+	float a = saturate(nb.a);
+	o = lerp(o, nb.rgb / max(nb.a, 1.0e-4), a);
+	t = max(tf, a);
+	float g = lGlow;
 	if (g > 0.001) {
 		// halo (glow): mezcla suave con la imagen a media resolucion, sobre todo de las luces, solo en lo enfocado
 		float2 hp = 1.5 / pHalf;

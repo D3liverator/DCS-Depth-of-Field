@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.5.3"
+#define LENSDOF_VERSION "0.6.0"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -113,7 +113,7 @@ static void profDefaults(Profile *p, const char *name) {
 static void cfgDefaults(Config *c) {
 	c->enabled = 1; c->debug = 0; c->transpose = 0; c->samples = 64; c->focus_mode = 1; c->focus_area = 0.6f; c->focus_external = 1;
 	c->vignette = 1; c->ca_lateral = 1; c->flare = 1; c->flare_threshold = 16; c->breathing = 1; c->breath_near = 20; c->breath_far = 3000;
-	c->fnumber = 4.0f; c->sensor_mm = 36.0f; c->strength = 1.0f; c->max_radius = 1.0f;
+	c->fnumber = 0.0f; c->sensor_mm = 36.0f; c->strength = 1.0f; c->max_radius = 5.0f;
 	c->focus_manual = 0.0f; c->focus_smooth = 0.3f; c->focus_max = 20000.0f; c->focus_spread = 0.01f;
 }
 
@@ -173,7 +173,7 @@ static void cfgLoad(void) {
 	c.fnumber = clampf(c.fnumber, 0.0f, 64.0f);	/* 0 = apertura maxima del perfil */
 	c.sensor_mm = clampf(c.sensor_mm, 4.0f, 100.0f);
 	c.strength = clampf(c.strength, 0.0f, 20.0f);
-	c.max_radius = clampf(c.max_radius, 0.1f, 5.0f);
+	c.max_radius = clampf(c.max_radius, 0.1f, 10.0f);
 	c.focus_manual = clampf(c.focus_manual, 0.0f, 100000.0f);
 	c.focus_smooth = clampf(c.focus_smooth, 0.0f, 10.0f);
 	c.focus_max = clampf(c.focus_max, 10.0f, 100000.0f);
@@ -334,6 +334,10 @@ static ID3D11Texture2D *g_color; static ID3D11ShaderResourceView *g_colorSrv;
 static ID3D11Texture2D *g_half; static ID3D11ShaderResourceView *g_halfSrv; static ID3D11UnorderedAccessView *g_halfUav;
 static ID3D11Texture2D *g_bokeh; static ID3D11ShaderResourceView *g_bokehSrv; static ID3D11UnorderedAccessView *g_bokehUav;
 static ID3D11Texture2D *g_bokeh2; static ID3D11ShaderResourceView *g_bokeh2Srv; static ID3D11UnorderedAccessView *g_bokeh2Uav;
+static ID3D11Texture2D *g_near, *g_near2; static ID3D11ShaderResourceView *g_nearSrv, *g_near2Srv; static ID3D11UnorderedAccessView *g_nearUav, *g_near2Uav;	/* primer plano */
+/* piramides (GenerateMips) de las capas de detras, de delante y de lo que no esta delante */
+static ID3D11Texture2D *g_pyr[3]; static ID3D11ShaderResourceView *g_pyrSrv[3]; static ID3D11UnorderedAccessView *g_pyrUav[3];
+static ID3D11Texture2D *g_tile[2]; static ID3D11ShaderResourceView *g_tileSrv[2]; static ID3D11UnorderedAccessView *g_tileUav[2];	/* mosaicos */
 static ID3D11Texture2D *g_fl1, *g_fl2, *g_fl3; static ID3D11ShaderResourceView *g_fl1Srv, *g_fl2Srv, *g_fl3Srv; static ID3D11UnorderedAccessView *g_fl1Uav, *g_fl2Uav, *g_fl3Uav;	/* destellos */
 static ID3D11Buffer *g_state; static ID3D11ShaderResourceView *g_stateSrv; static ID3D11UnorderedAccessView *g_stateUav;
 static ID3D11Buffer *g_params;
@@ -345,7 +349,7 @@ static ID3D11BlendState *g_bs;
 static UINT g_resW, g_resH;
 static DXGI_FORMAT g_resFmt;
 
-static ID3D11ComputeShader *g_csFocus, *g_csDown, *g_csPre, *g_csBokeh, *g_csFilter, *g_csBright, *g_csStreak, *g_csGBlur, *g_csSunReduce;
+static ID3D11ComputeShader *g_csFocus, *g_csDown, *g_csPre, *g_csTileMax, *g_csTileDilate, *g_csBokeh, *g_csFilter, *g_csBright, *g_csStreak, *g_csGBlur, *g_csSunReduce;
 static ID3D11VertexShader *g_vsFull;
 static ID3D11PixelShader *g_psComp;
 static UINT g_shMs = 0;		/* MSAA con el que se compilaron los shaders (0 = sin compilar) */
@@ -397,7 +401,7 @@ static ID3DBlob *compileOne(const char *src, size_t n, const char *entry, const 
 }
 
 static void releaseShaders(void) {
-	SAFE_RELEASE(g_csFocus); SAFE_RELEASE(g_csDown); SAFE_RELEASE(g_csPre); SAFE_RELEASE(g_csBokeh); SAFE_RELEASE(g_csFilter); SAFE_RELEASE(g_csBright); SAFE_RELEASE(g_csStreak); SAFE_RELEASE(g_csGBlur); SAFE_RELEASE(g_csSunReduce); SAFE_RELEASE(g_vsFull); SAFE_RELEASE(g_psComp);
+	SAFE_RELEASE(g_csFocus); SAFE_RELEASE(g_csDown); SAFE_RELEASE(g_csPre); SAFE_RELEASE(g_csTileMax); SAFE_RELEASE(g_csTileDilate); SAFE_RELEASE(g_csBokeh); SAFE_RELEASE(g_csFilter); SAFE_RELEASE(g_csBright); SAFE_RELEASE(g_csStreak); SAFE_RELEASE(g_csGBlur); SAFE_RELEASE(g_csSunReduce); SAFE_RELEASE(g_vsFull); SAFE_RELEASE(g_psComp);
 	g_shMs = 0;
 }
 
@@ -421,6 +425,8 @@ static int buildShaders(UINT ms) {
 	MKCS(g_csFocus, "CS_Focus")
 	MKCS(g_csDown, "CS_Down")
 	MKCS(g_csPre, "CS_Pre")
+	MKCS(g_csTileMax, "CS_TileMax")
+	MKCS(g_csTileDilate, "CS_TileDilate")
 	MKCS(g_csBokeh, "CS_Bokeh")
 	MKCS(g_csFilter, "CS_Filter")
 	MKCS(g_csBright, "CS_Bright")
@@ -453,6 +459,9 @@ static void releaseSized(void) {
 	SAFE_RELEASE(g_halfSrv); SAFE_RELEASE(g_halfUav); SAFE_RELEASE(g_half);
 	SAFE_RELEASE(g_bokehSrv); SAFE_RELEASE(g_bokehUav); SAFE_RELEASE(g_bokeh);
 	SAFE_RELEASE(g_bokeh2Srv); SAFE_RELEASE(g_bokeh2Uav); SAFE_RELEASE(g_bokeh2);
+	SAFE_RELEASE(g_nearSrv); SAFE_RELEASE(g_nearUav); SAFE_RELEASE(g_near); SAFE_RELEASE(g_near2Srv); SAFE_RELEASE(g_near2Uav); SAFE_RELEASE(g_near2);
+	for (int i = 0; i < 3; i++) { SAFE_RELEASE(g_pyrSrv[i]); SAFE_RELEASE(g_pyrUav[i]); SAFE_RELEASE(g_pyr[i]); }
+	for (int i = 0; i < 2; i++) { SAFE_RELEASE(g_tileSrv[i]); SAFE_RELEASE(g_tileUav[i]); SAFE_RELEASE(g_tile[i]); }
 	SAFE_RELEASE(g_fl1Srv); SAFE_RELEASE(g_fl1Uav); SAFE_RELEASE(g_fl1); SAFE_RELEASE(g_fl2Srv); SAFE_RELEASE(g_fl2Uav); SAFE_RELEASE(g_fl2); SAFE_RELEASE(g_fl3Srv); SAFE_RELEASE(g_fl3Uav); SAFE_RELEASE(g_fl3);
 	g_resW = g_resH = 0;
 }
@@ -465,6 +474,22 @@ static ID3D11Texture2D *mkTex(UINT w, UINT h, DXGI_FORMAT f, UINT bind) {
 	HRESULT hr = ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &t);
 	if (FAILED(hr)) { slog("CreateTexture2D %ux%u: 0x%08lx", w, h, (unsigned long)hr); return NULL; }
 	return t;
+}
+
+/* textura de media resolucion con todos sus niveles de detalle (GenerateMips); la UAV es la del nivel 0 */
+static int mkPyr(UINT w, UINT h, ID3D11Texture2D **t, ID3D11ShaderResourceView **srv, ID3D11UnorderedAccessView **uav) {
+	D3D11_TEXTURE2D_DESC d; memset(&d, 0, sizeof(d));
+	d.Width = w; d.Height = h; d.MipLevels = 0; d.ArraySize = 1; d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+	d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
+	d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET;
+	d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+	HRESULT hr = ID3D11Device_CreateTexture2D(g_dev, &d, NULL, t);
+	if (FAILED(hr)) { slog("CreateTexture2D (piramide) %ux%u: 0x%08lx", w, h, (unsigned long)hr); return 0; }
+	D3D11_UNORDERED_ACCESS_VIEW_DESC u; memset(&u, 0, sizeof(u));
+	u.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; u.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D; u.Texture2D.MipSlice = 0;
+	if (FAILED(ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)*t, NULL, srv))) return 0;
+	if (FAILED(ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)*t, &u, uav))) return 0;
+	return 1;
 }
 
 static int buildSized(UINT w, UINT h, DXGI_FORMAT hdrFmt) {
@@ -494,6 +519,22 @@ static int buildSized(UINT w, UINT h, DXGI_FORMAT hdrFmt) {
 	hr |= ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_fl3, NULL, &g_fl3Srv);
 	hr |= ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_fl3, NULL, &g_fl3Uav);
 	if (FAILED(hr)) { slog("vistas de los recursos propios: error"); releaseSized(); return 0; }
+	g_near = mkTex(hw, hh, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+	g_near2 = mkTex(hw, hh, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+	UINT tw = (hw + 15) / 16, th = (hh + 15) / 16;
+	g_tile[0] = mkTex(tw, th, DXGI_FORMAT_R32_FLOAT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+	g_tile[1] = mkTex(tw, th, DXGI_FORMAT_R32_FLOAT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+	if (!g_near || !g_near2 || !g_tile[0] || !g_tile[1]) { releaseSized(); return 0; }
+	hr |= ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_near, NULL, &g_nearSrv);
+	hr |= ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_near, NULL, &g_nearUav);
+	hr |= ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_near2, NULL, &g_near2Srv);
+	hr |= ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_near2, NULL, &g_near2Uav);
+	for (int i = 0; i < 2; i++) {
+		hr |= ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_tile[i], NULL, &g_tileSrv[i]);
+		hr |= ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_tile[i], NULL, &g_tileUav[i]);
+	}
+	if (FAILED(hr)) { slog("vistas de los recursos propios: error"); releaseSized(); return 0; }
+	for (int i = 0; i < 3; i++) if (!mkPyr(hw, hh, &g_pyr[i], &g_pyrSrv[i], &g_pyrUav[i])) { slog("piramides: error"); releaseSized(); return 0; }
 	g_resW = w; g_resH = h; g_resFmt = hdrFmt;
 	slog("recursos propios: %ux%u (media %ux%u), formato HDR %d", w, h, hw, hh, (int)hdrFmt);
 	return 1;
@@ -649,11 +690,13 @@ static void onSetTargets(ID3D11DeviceContext *c, UINT n, ID3D11RenderTargetView 
 /* Estado de DCS: se guarda todo lo que LensDOF toca y se devuelve igual        */
 /* ------------------------------------------------------------------------- */
 #define SB_CI 256
+#define SB_SRV 12	/* ranuras de texturas que usa LensDOF (t0-t11) */
+#define SB_UAV 6	/* ranuras UAV (u0-u5) */
 typedef struct {
 	ID3D11ComputeShader *cs; ID3D11ClassInstance *csCi[SB_CI]; UINT csN;
-	ID3D11ShaderResourceView *csSrv[9]; ID3D11UnorderedAccessView *csUav[3]; ID3D11Buffer *csCb[8];
+	ID3D11ShaderResourceView *csSrv[SB_SRV]; ID3D11UnorderedAccessView *csUav[SB_UAV]; ID3D11Buffer *csCb[8];
 	ID3D11PixelShader *ps; ID3D11ClassInstance *psCi[SB_CI]; UINT psN;
-	ID3D11ShaderResourceView *psSrv[9]; ID3D11SamplerState *psSamp[1], *csSamp[1]; ID3D11Buffer *psCb[8];
+	ID3D11ShaderResourceView *psSrv[SB_SRV]; ID3D11SamplerState *psSamp[1], *csSamp[1]; ID3D11Buffer *psCb[8];
 	ID3D11VertexShader *vs; ID3D11ClassInstance *vsCi[SB_CI]; UINT vsN;
 	ID3D11GeometryShader *gs; ID3D11ClassInstance *gsCi[SB_CI]; UINT gsN;
 	ID3D11HullShader *hs; ID3D11ClassInstance *hsCi[SB_CI]; UINT hsN;
@@ -671,11 +714,11 @@ static void relArr(void **a, UINT n) { for (UINT i = 0; i < n; i++) if (a[i]) { 
 static void stateSave(ID3D11DeviceContext *c, StateBlock *b) {
 	memset(b, 0, sizeof(*b));
 	b->csN = SB_CI; ID3D11DeviceContext_CSGetShader(c, &b->cs, b->csCi, &b->csN);
-	ID3D11DeviceContext_CSGetShaderResources(c, 0, 9, b->csSrv);
-	ID3D11DeviceContext_CSGetUnorderedAccessViews(c, 0, 3, b->csUav);
+	ID3D11DeviceContext_CSGetShaderResources(c, 0, SB_SRV, b->csSrv);
+	ID3D11DeviceContext_CSGetUnorderedAccessViews(c, 0, SB_UAV, b->csUav);
 	ID3D11DeviceContext_CSGetConstantBuffers(c, 0, 8, b->csCb);
 	b->psN = SB_CI; ID3D11DeviceContext_PSGetShader(c, &b->ps, b->psCi, &b->psN);
-	ID3D11DeviceContext_PSGetShaderResources(c, 0, 9, b->psSrv);
+	ID3D11DeviceContext_PSGetShaderResources(c, 0, SB_SRV, b->psSrv);
 	ID3D11DeviceContext_PSGetSamplers(c, 0, 1, b->psSamp);
 	ID3D11DeviceContext_CSGetSamplers(c, 0, 1, b->csSamp);
 	ID3D11DeviceContext_PSGetConstantBuffers(c, 0, 8, b->psCb);
@@ -693,7 +736,7 @@ static void stateSave(ID3D11DeviceContext *c, StateBlock *b) {
 }
 
 static void stateRestore(ID3D11DeviceContext *c, StateBlock *b) {
-	UINT keep[3] = { (UINT)-1, (UINT)-1, (UINT)-1 };
+	UINT keep[SB_UAV] = { (UINT)-1, (UINT)-1, (UINT)-1, (UINT)-1, (UINT)-1, (UINT)-1 };
 	/* primero los destinos de DCS: asi la imagen HDR deja de ser destino antes de volver a ser textura de lectura */
 	ID3D11DeviceContext_OMSetRenderTargets(c, 8, b->rtv, b->dsv);
 	ID3D11DeviceContext_OMSetDepthStencilState(c, b->dss, b->stencilRef);
@@ -707,13 +750,13 @@ static void stateRestore(ID3D11DeviceContext *c, StateBlock *b) {
 	ID3D11DeviceContext_HSSetShader(c, b->hs, b->hsCi, b->hsN);
 	ID3D11DeviceContext_DSSetShader(c, b->ds, b->dsCi, b->dsN);
 	ID3D11DeviceContext_PSSetShader(c, b->ps, b->psCi, b->psN);
-	ID3D11DeviceContext_PSSetShaderResources(c, 0, 9, b->psSrv);
+	ID3D11DeviceContext_PSSetShaderResources(c, 0, SB_SRV, b->psSrv);
 	ID3D11DeviceContext_PSSetSamplers(c, 0, 1, b->psSamp);
 	ID3D11DeviceContext_CSSetSamplers(c, 0, 1, b->csSamp);
 	ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 8, b->psCb);
 	ID3D11DeviceContext_CSSetShader(c, b->cs, b->csCi, b->csN);
-	ID3D11DeviceContext_CSSetShaderResources(c, 0, 9, b->csSrv);
-	ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, b->csUav, keep);
+	ID3D11DeviceContext_CSSetShaderResources(c, 0, SB_SRV, b->csSrv);
+	ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, b->csUav, keep);
 	ID3D11DeviceContext_CSSetConstantBuffers(c, 0, 8, b->csCb);
 	/* soltar las referencias que dieron los Get */
 	if (b->cs) ID3D11ComputeShader_Release(b->cs);
@@ -724,8 +767,8 @@ static void stateRestore(ID3D11DeviceContext *c, StateBlock *b) {
 	if (b->ds) ID3D11DomainShader_Release(b->ds);
 	relArr((void **)b->csCi, b->csN); relArr((void **)b->psCi, b->psN); relArr((void **)b->vsCi, b->vsN);
 	relArr((void **)b->gsCi, b->gsN); relArr((void **)b->hsCi, b->hsN); relArr((void **)b->dsCi, b->dsN);
-	relArr((void **)b->csSrv, 9); relArr((void **)b->csUav, 3); relArr((void **)b->csCb, 8);
-	relArr((void **)b->psSrv, 9); relArr((void **)b->psSamp, 1); relArr((void **)b->csSamp, 1); relArr((void **)b->psCb, 8);
+	relArr((void **)b->csSrv, SB_SRV); relArr((void **)b->csUav, SB_UAV); relArr((void **)b->csCb, 8);
+	relArr((void **)b->psSrv, SB_SRV); relArr((void **)b->psSamp, 1); relArr((void **)b->csSamp, 1); relArr((void **)b->psCb, 8);
 	relArr((void **)b->rtv, 8);
 	if (b->dsv) ID3D11DepthStencilView_Release(b->dsv);
 	if (b->il) ID3D11InputLayout_Release(b->il);
@@ -808,9 +851,9 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	ID3D11Buffer *cbs[8] = { g_params, NULL, NULL, NULL, NULL, NULL, NULL, view };
 	ID3D11DeviceContext_CSSetConstantBuffers(c, 0, 8, cbs);
 	ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 8, cbs);
-	ID3D11ShaderResourceView *nullS[9] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+	ID3D11ShaderResourceView *nullS[SB_SRV] = { NULL };
 	ID3D11DeviceContext_CSSetSamplers(c, 0, 1, &g_samp);
-	ID3D11UnorderedAccessView *nullU[3] = { NULL, NULL, NULL };
+	ID3D11UnorderedAccessView *nullU[SB_UAV] = { NULL };
 	UINT hw = (hd.Width + 1) / 2, hh = (hd.Height + 1) / 2;
 
 	/* 1. enfoque */
@@ -821,7 +864,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 1, u, NULL);
 		ID3D11DeviceContext_CSSetShader(c, g_csFocus, NULL, 0);
 		ID3D11DeviceContext_Dispatch(c, 1, 1, 1);
-		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
 	}
 	/* 2. media resolucion */
 	{
@@ -831,38 +874,57 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 2, u, NULL);
 		ID3D11DeviceContext_CSSetShader(c, g_csDown, NULL, 0);
 		ID3D11DeviceContext_Dispatch(c, (hw + 7) / 8, (hh + 7) / 8, 1);
-		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
 	}
-	/* 2b. prefiltro (escribe en g_bokeh2, que se usa como temporal hasta el filtro) */
+	/* 2b. capas premultiplicadas (nivel 0 de las piramides) y sus niveles de detalle */
 	{
-		ID3D11ShaderResourceView *s[7] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, NULL, NULL, NULL };
-		ID3D11DeviceContext_CSSetShaderResources(c, 0, 7, s);
-		ID3D11UnorderedAccessView *u[3] = { NULL, NULL, g_bokeh2Uav };
-		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, u, NULL);
+		ID3D11ShaderResourceView *s[4] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv };
+		ID3D11DeviceContext_CSSetShaderResources(c, 0, 4, s);
+		ID3D11UnorderedAccessView *u[5] = { NULL, NULL, g_pyrUav[0], g_pyrUav[1], g_pyrUav[2] };
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 5, u, NULL);
 		ID3D11DeviceContext_CSSetShader(c, g_csPre, NULL, 0);
 		ID3D11DeviceContext_Dispatch(c, (hw + 7) / 8, (hh + 7) / 8, 1);
-		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
+		for (int i = 0; i < 3; i++) ID3D11DeviceContext_GenerateMips(c, g_pyrSrv[i]);
 	}
-	/* 3. bokeh (lee el prefiltro en t6) */
+	/* 2c. mosaicos del primer plano: maximo (g_tile[0]) y lo que llega desde los vecinos (g_tile[1]) */
 	{
-		ID3D11ShaderResourceView *s[7] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, NULL, NULL, g_bokeh2Srv };
-		ID3D11DeviceContext_CSSetShaderResources(c, 0, 7, s);
-		ID3D11UnorderedAccessView *u[3] = { NULL, NULL, g_bokehUav };
-		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, u, NULL);
+		UINT tw = (hw + 15) / 16, th = (hh + 15) / 16;
+		ID3D11UnorderedAccessView *u[6] = { NULL, NULL, NULL, NULL, NULL, g_tileUav[0] };
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 6, u, NULL);
+		ID3D11DeviceContext_CSSetShader(c, g_csTileMax, NULL, 0);
+		ID3D11DeviceContext_Dispatch(c, tw, th, 1);
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
+		ID3D11DeviceContext_CSSetShaderResources(c, 11, 1, &g_tileSrv[0]);
+		u[5] = g_tileUav[1];
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 6, u, NULL);
+		ID3D11DeviceContext_CSSetShader(c, g_csTileDilate, NULL, 0);
+		ID3D11DeviceContext_Dispatch(c, (tw + 7) / 8, (th + 7) / 8, 1);
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
+		ID3D11DeviceContext_CSSetShaderResources(c, 11, 1, nullS);
+	}
+	/* 3. desenfoque en dos capas (fondo en g_bokeh, primer plano en g_near) */
+	{
+		ID3D11ShaderResourceView *s[12] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, NULL, NULL, NULL, NULL,
+		                                    g_pyrSrv[0], g_pyrSrv[1], g_pyrSrv[2], g_tileSrv[1] };
+		ID3D11DeviceContext_CSSetShaderResources(c, 0, 12, s);
+		ID3D11UnorderedAccessView *u[4] = { NULL, NULL, g_bokehUav, g_nearUav };
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 4, u, NULL);
 		ID3D11DeviceContext_CSSetShader(c, g_csBokeh, NULL, 0);
 		ID3D11DeviceContext_Dispatch(c, (hw + 7) / 8, (hh + 7) / 8, 1);
-		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
+		ID3D11DeviceContext_CSSetShaderResources(c, 0, SB_SRV, nullS);
 	}
-	/* 3b. filtro del bokeh (lee g_bokeh, escribe g_bokeh2) */
+	/* 3b. filtro de las dos capas (g_bokeh -> g_bokeh2, g_near -> g_near2) */
 	{
-		ID3D11ShaderResourceView *s[7] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, g_bokehSrv, NULL, NULL };
+		ID3D11ShaderResourceView *s[7] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, g_bokehSrv, NULL, g_nearSrv };
 		ID3D11DeviceContext_CSSetShaderResources(c, 0, 7, s);
-		ID3D11UnorderedAccessView *u[3] = { NULL, NULL, g_bokeh2Uav };
-		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, u, NULL);
+		ID3D11UnorderedAccessView *u[4] = { NULL, NULL, g_bokeh2Uav, g_near2Uav };
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 4, u, NULL);
 		ID3D11DeviceContext_CSSetShader(c, g_csFilter, NULL, 0);
 		ID3D11DeviceContext_Dispatch(c, (hw + 7) / 8, (hh + 7) / 8, 1);
-		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
-		ID3D11DeviceContext_CSSetShaderResources(c, 0, 9, nullS);
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
+		ID3D11DeviceContext_CSSetShaderResources(c, 0, SB_SRV, nullS);
 		ID3D11DeviceContext_CSSetShader(c, NULL, NULL, 0);
 	}
 	/* 3c. destellos (ver los pasos abajo) */
@@ -889,7 +951,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 			ID3D11UnorderedAccessView *u2[3] = { NULL, NULL, st[k].dst };
 			ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, u2, NULL);
 			ID3D11DeviceContext_Dispatch(c, (hw + 7) / 8, (hh + 7) / 8, 1);
-			ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
+			ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
 			ID3D11DeviceContext_CSSetShaderResources(c, 7, 1, nullS);
 			if (k == 2 && gh) {
 				/* fantasmas: posicion, energia y color de la luz dominante (suma de g_fl3), en el estado (u0) */
@@ -899,12 +961,12 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 				ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 1, u3, NULL);
 				ID3D11DeviceContext_CSSetShader(c, g_csSunReduce, NULL, 0);
 				ID3D11DeviceContext_Dispatch(c, 1, 1, 1);
-				ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
+				ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
 				ID3D11DeviceContext_CSSetShaderResources(c, 3, 1, &g_stateSrv);
 				ID3D11DeviceContext_CSSetShaderResources(c, 7, 1, nullS);
 			}
 		}
-		ID3D11DeviceContext_CSSetShaderResources(c, 0, 9, nullS);
+		ID3D11DeviceContext_CSSetShaderResources(c, 0, SB_SRV, nullS);
 		ID3D11DeviceContext_CSSetShader(c, NULL, NULL, 0);
 	}
 	/* 4. composicion sobre la imagen HDR de DCS (la depuracion 3 la salta) */
@@ -920,11 +982,11 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		ID3D11DeviceContext_VSSetShader(c, g_vsFull, NULL, 0);
 		ID3D11DeviceContext_PSSetShader(c, g_psComp, NULL, 0);
-		ID3D11ShaderResourceView *s[9] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, g_bokeh2Srv, g_stencilSrv, NULL, g_fl1Srv, NULL };
-		ID3D11DeviceContext_PSSetShaderResources(c, 0, 9, s);
+		ID3D11ShaderResourceView *s[8] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, g_bokeh2Srv, g_stencilSrv, g_near2Srv, g_fl1Srv };
+		ID3D11DeviceContext_PSSetShaderResources(c, 0, 8, s);
 		ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &g_samp);
 		ID3D11DeviceContext_Draw(c, 3, 0);
-		ID3D11DeviceContext_PSSetShaderResources(c, 0, 9, nullS);
+		ID3D11DeviceContext_PSSetShaderResources(c, 0, SB_SRV, nullS);
 		ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
 	}
 
@@ -1254,7 +1316,7 @@ static int l_set(lua_State *L) {
 	else if (!strcmp(k, "debug")) c->debug = v < 0 ? 0 : v > 4 ? 4 : (int)v;
 	else if (!strcmp(k, "fnumber")) c->fnumber = clampf((float)v, 0.0f, 64.0f);
 	else if (!strcmp(k, "strength")) c->strength = clampf((float)v, 0.0f, 20.0f);
-	else if (!strcmp(k, "max_radius")) c->max_radius = clampf((float)v, 0.1f, 5.0f);
+	else if (!strcmp(k, "max_radius")) c->max_radius = clampf((float)v, 0.1f, 10.0f);
 	else if (!strcmp(k, "samples")) c->samples = v < 8 ? 8 : v > 256 ? 256 : (int)v;
 	else if (!strcmp(k, "focus_mode")) c->focus_mode = v < 0 ? 0 : v > 2 ? 2 : (int)v;
 	else if (!strcmp(k, "focus_area")) c->focus_area = clampf((float)v, 0.05f, 1.0f);

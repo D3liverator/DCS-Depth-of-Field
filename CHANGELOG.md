@@ -3,11 +3,33 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
-## Próxima versión
+## v0.6.0
 
+Desenfoque rehecho para los discos grandes (zoom, número f bajo), a partir del vídeo con FOV 3° y radio de 96 px. Con
+discos tan grandes salían tres fallos que con discos pequeños no se veían:
+
+- **Primer plano que se desborda:** lo que está delante del punto enfocado se desenfoca en una capa aparte y se extiende
+  **por encima** de lo enfocado, como en una cámara. Las piernas del vídeo ya no tienen la silueta recortada con un halo
+  de puntos: su borde se difumina hacia fuera y por dentro deja ver lo que tapan.
+- **Sin rayas ni trama en el fondo:** cada muestra resume la zona que le toca (pirámide de resoluciones de la imagen) y
+  con discos grandes se usan más muestras (hasta el triple de `samples`). Ya no salen las rayas verticales ni la rejilla
+  fina en el árbol o el avión desenfocados, y sin ruido la imagen no tiembla de un fotograma a otro.
+- **Sin halos:** el fondo desenfocado solo recoge lo que está detrás del enfoque; ya no toma el color de lo enfocado
+  que tiene al lado.
+- **Valores del paquete:** `fnumber = 0` (cada perfil a su apertura máxima, donde mejor se ve su carácter; antes f/4) y
+  `max_radius = 5` (antes 1). `max_radius` admite ahora hasta 10.
 - El registro ya no se llena con avisos del compilador de shaders (solo se apuntan si hay un error).
-- Confirmado: funciona con *Efectos de lente* de DCS en *Ninguno* (la LUT de color está en otra ranura; la v0.5.3 ya
-  la busca).
+- Confirmado: funciona con *Efectos de lente* de DCS en *Ninguno*.
+
+Instalar: activa la nueva versión en OvGME. Si tienes tu propio `LensDOF.cfg`, OvGME lo sustituye por el del paquete:
+vuelve a poner tus cambios o ajusta `fnumber` y `max_radius` (el configurador HTML lee y escribe el archivo).
+
+Qué probar:
+- La escena del vídeo (FOV 3°, piernas delante y personas enfocadas): bordes del primer plano suaves y sin halo de
+  puntos, fondo liso sin rayas.
+- Cambiar de perfil con Ctrl+Mayús+F9 con luces pequeñas o reflejos en el fondo: ahí se ve la forma de cada lente.
+- El coste en la GPU (línea «estado 10s» del registro): antes 1,5 ms con discos de 96 px; ahora puede subir algo. Si
+  pasa de 3 ms, baja `samples` a 48 y dime cuánto marca.
 
 ## v0.5.3
 
