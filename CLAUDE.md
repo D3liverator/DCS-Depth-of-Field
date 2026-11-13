@@ -79,14 +79,31 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   dibuja 5 discos con la forma del diafragma (`shapeR` sin ojo de gato) en la línea sol-centro.
 - Stencil de DCS (`common/stencil.hlsl`): bits 3-5 = tipo de superficie (1 = modelo, 5 = cabina, 7 = vacío); vista
   `X32_TYPELESS_G8X24_UINT`.
-- Estado en la GPU (`uState`, búfer tipado R32_FLOAT de 20 valores: leer un UAV tipado en D3D11 solo está garantizado
+- Estado en la GPU (`uState`, búfer tipado R32_FLOAT de 32 valores: leer un UAV tipado en D3D11 solo está garantizado
   con R32): [0] enfoque suavizado, buscado, k, radio; [1] distancias mín./máx., FOV; [2] punto de enfoque y su origen
-  (0 centro, 1 modelo, 2 externo, 3 fijo) y luminancia media; [3] y [4] luz dominante (fantasmas). Se lee cada 10 aplicaciones (registro y `LensDOF.info()`).
+  (0 centro, 1 modelo, 2 externo, 3 fijo) y luminancia media; [3] y [4] luz dominante (fantasmas); [5] modelo enfocado
+  (x, y, distancia, válido) y [6] tiempos del autofoco estable. Se lee cada 10 aplicaciones (registro y `LensDOF.info()`).
+- Autofoco estable (v0.7, `CS_Focus`): además del mejor candidato busca el que ya estaba enfocado (a menos del 8 % del
+  alto de su punto y con distancia parecida); el nuevo solo gana tras `focus_switch` s seguidos y, si el enfocado se
+  pierde, se mantiene su distancia `focus_hold` s (cbuffer `pFocusHold`, `pFocusSwitch`). Prueba en Wine con el avión
+  que parpadea (`LENSDOF_PARPADEO=1` en `prueba_d3d`).
+- Más bokeh en las luces (v0.7, `CS_Pre`, `lLights` = `bokeh_lights`): un punto mucho más claro que su anillo a 3 px y
+  que la media de la imagen se multiplica en las capas desenfocadas (no en lo enfocado). Copiado en el simulador.
+- Transiciones (v0.7): `animStart` / `animTick` (lista `g_anim`) llevan un ajuste numérico a su valor en `s` segundos
+  (`fnumber` en escala logarítmica); `profileTo(i, s)` mezcla dos perfiles (`g_profFrom`, `blendT`): `profParams` y
+  `fxParams` interpolan, las láminas cambian a mitad de camino y la redondez sube a 1 en el centro. `setKey()` = todas
+  las claves de `LensDOF.set` (con `g_cs`).
+- Aviso en pantalla (v0.7): `osdText` / `osdShow` / `osdLens` (texto ASCII de 64 caracteres, `g_osdText`), en el cbuffer
+  b0 floats 48-67 (`oAlpha`, `oLen`, `oScale`, `oText`); lo dibuja `PS_Composite` (`osdAt`, `withOsd`) con la fuente
+  `FONT` del hlsl (8×16, generada por `dev/native/fuente.py` desde DejaVu Sans Mono Bold entre `// FUENTE-INICIO` y
+  `// FUENTE-FIN`). En las pruebas, `LENSDOF_PRUEBA_AVISO` saca un aviso desde el arranque.
 - **API de Lua**: `luaopen_lensdof` busca las funciones de Lua 5.1 en el módulo que la llama (`__builtin_return_address`
-  → lua.dll de DCS) y crea la tabla global `LensDOF` (`focus`, `set`, `profile`, `profiles`, `aperture`, `info`). Los
+  → lua.dll de DCS) y crea la tabla global `LensDOF` (`focus`, `set(k, v [, s])`, `profile([x [, s]])`, `profiles`,
+  `aperture`, `info`, `osd(texto [, s])`). Los
   hilos de Lua y de dibujo comparten ajustes y estado con el bloqueo `g_cs`. Enfoque externo: caduca a los 0,5 s.
-- **Camera6DOF**: la conexión de su lado es el parche de `dev/camera6dof/` (ver su LEEME). No se aplica en su repositorio
-  sin que lo pida el usuario.
+- **Camera6DOF** (v0.24.0 o posterior): su `dof.lua` (motor: lista propia de aviones para el foco, tomar foco con
+  transición, fijo o siguiendo) y `hook_dof.lua` (diafragma y lente elegidos y tomados, `dof_set`, estado para Touch
+  Portal) usan esta API. Se aplicó allí a petición del usuario.
 - **Pruebas en Wine** (`dev/tests/t_wine.py`, `dev/wine/`): la DLL de verdad sin DCS. Por un lado, la API de Lua con un
   Lua 5.1 para Windows. Por otro, el dibujo con `prueba_d3d.c`, que imita la escena y el tone mapping de DCS, y con el
   `d3dcompiler_47.dll` de Microsoft: el de Wine no compila todo el hlsl. Se preparan con `sh dev/wine/preparar.sh`, y la

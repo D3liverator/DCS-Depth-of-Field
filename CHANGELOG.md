@@ -3,6 +3,34 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.7.0
+
+- **Cambio de foco de cine, diafragma y lente desde Touch Portal** (con Camera6DOF v0.24.0): se elige y después se
+  *toma* con una transición de `transition` segundos (2 s). El foco va al avión elegido y queda fijo o lo sigue; el
+  diafragma pasa poco a poco al número f elegido; el perfil pasa de una lente a otra **mezclando sus características**
+  (las láminas cambian a mitad de camino, cuando el diafragma es un círculo, así que no se nota el salto).
+- **Todos los ajustes desde fuera:** `LensDOF.set` acepta cualquier clave de `LensDOF.cfg` (y `profile`), con
+  transición opcional. Camera6DOF los expone en Touch Portal para componer ajustes rápidos.
+- **Aviso en pantalla** (`osd = 1`): al cambiar de perfil o de diafragma, y los avisos de Camera6DOF (avión, lente o
+  diafragma elegidos). Lo dibuja el propio mod, así que también se ve en multijugador. Se apaga con `osd = 0` o desde
+  Touch Portal.
+- **Autofoco estable:** se queda con el avión enfocado mientras se vea; otro solo se lo quita si está mejor colocado
+  durante `focus_switch` s seguidos (0,4 s); si se tapa (humo, otro avión), mantiene su distancia `focus_hold` s (0,6 s).
+- **Más bokeh en las luces** (`bokeh_lights = 1`): los reflejos del sol en el metal y las luces pequeñas, en lo
+  desenfocado, se refuerzan para que den discos como en una foto. Lo enfocado no cambia.
+- Configurador: ajustes nuevos y tabla de controles de Touch Portal al día.
+
+Instalar: activa la nueva versión en OvGME (sustituye tu `LensDOF.cfg`: las claves nuevas son `osd`, `transition`,
+`bokeh_lights`, `focus_hold` y `focus_switch`). Para Touch Portal, instala también Camera6DOF v0.24.0 y reimporta su
+plugin.
+
+Qué probar:
+- Desde Touch Portal: elegir avión y *tomar foco* (con y sin *seguir al objetivo*), *tomar* diafragma y lente: que las
+  transiciones sean suaves y sin saltos en la forma del bokeh.
+- El aviso en pantalla: que se lea bien y que se apague con `osd = 0`.
+- Dos aviones cruzándose cerca del centro, o uno entrando en el humo: que el foco no salte.
+- Reflejos del sol en los aviones con el fondo desenfocado: discos más visibles (si es demasiado, baja `bokeh_lights`).
+
 ## v0.6.0
 
 Desenfoque rehecho para los discos grandes (zoom, número f bajo), a partir del vídeo con FOV 3° y radio de 96 px. Con

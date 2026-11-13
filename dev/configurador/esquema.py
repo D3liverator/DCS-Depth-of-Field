@@ -11,6 +11,8 @@ AJUSTES = [
     ('General', 'Efecto, perfil y depuración', [
         dict(k='enabled', t='bool', label='Efecto encendido', desc='Ctrl+Mayús+F12 lo enciende y apaga durante el juego.'),
         dict(k='profile', t='profile', label='Perfil de lente', desc='El carácter del desenfoque (pestaña «Perfiles de lente»). Ctrl+Mayús+F9 cambia de perfil en el juego.'),
+        dict(k='osd', t='bool', label='Aviso en pantalla', desc='Texto abajo en el centro al cambiar de perfil o de diafragma, y los avisos de Camera6DOF (avión elegido, lente elegida…).'),
+        dict(k='transition', t='num', min=0, max=30, step=0.1, label='Transición (s)', desc='Lo que tarda el cambio al «tomar» foco, diafragma o lente desde Camera6DOF / Touch Portal. 0 = al momento.'),
         dict(k='debug', t='choice', label='Modo de depuración', opts=[(0, '0 · normal'), (1, '1 · mapa de desenfoque'), (2, '2 · solo copia la imagen'), (3, '3 · calcula sin escribir'), (4, '4 · solo detecta')],
              desc='Ctrl+Mayús+F11 los recorre. El mapa tiñe de rojo lo de delante, de azul lo de detrás y de verde los modelos, con un cuadro en el punto enfocado.'),
     ]),
@@ -20,6 +22,7 @@ AJUSTES = [
         dict(k='strength', t='num', min=0, max=20, step=0.05, label='Fuerza', desc='Multiplicador artístico: 1 = lente real. A las distancias de un airshow la lente real desenfoca poco: súbela para exagerar.'),
         dict(k='max_radius', t='num', min=0.1, max=10, step=0.1, label='Radio máximo (%)', desc='Tope del desenfoque, en % del ancho de la imagen (hasta 10).'),
         dict(k='samples', t='int', min=8, max=256, step=8, label='Muestras del bokeh', desc='Calidad frente a coste en la GPU. Con discos grandes se usan hasta el triple.'),
+        dict(k='bokeh_lights', t='num', min=0, max=5, step=0.1, label='Más bokeh en las luces', desc='Refuerza las luces pequeñas (reflejos del sol en el metal, luces de navegación) en lo desenfocado, para que den discos como en una foto. 0 = apagado.'),
     ]),
     ('Enfoque', 'Dónde enfoca', [
         dict(k='focus_mode', t='choice', opts=[(0, 'Centro de la imagen'), (1, 'Modelo más próximo al centro'), (2, 'Modelo más cercano a la cámara')], label='Enfoque automático',
@@ -27,6 +30,8 @@ AJUSTES = [
         dict(k='focus_area', t='num', min=0.05, max=1, step=0.05, label='Zona de búsqueda', desc='Alto de la zona donde se buscan modelos (fracción del alto de la imagen).'),
         dict(k='focus_external', t='bool', label='Enfoque desde Camera6DOF', desc='Acepta el enfoque que manda otro mod (el avión de la vista de avión o del seguimiento de Camera6DOF). Si deja de llegar, vuelve el automático.'),
         dict(k='focus_manual', t='num', min=0, max=20000, step=1, label='Enfoque fijo (m)', desc='0 = automático.'),
+        dict(k='focus_hold', t='num', min=0, max=10, step=0.1, label='Mantener el avión perdido (s)', desc='Si el avión enfocado se tapa (humo, otro avión), se mantiene su distancia este tiempo.'),
+        dict(k='focus_switch', t='num', min=0, max=10, step=0.1, label='Tiempo para cambiar de avión (s)', desc='Otro avión tiene que estar mejor colocado este tiempo seguido para quitarle el enfoque al actual. 0 = cambia al momento.'),
         dict(k='focus_smooth', t='num', min=0, max=5, step=0.05, label='Suavizado del enfoque (s)', desc='Lo que tarda en llegar a la nueva distancia.'),
         dict(k='focus_max', t='num', min=100, max=100000, step=100, label='Enfoque máximo (m)', desc='Al mirar al cielo.'),
         dict(k='focus_spread', t='num', min=0, max=0.2, step=0.005, label='Separación de los puntos del centro', desc='Enfoque al centro: el más cercano de 5 puntos (fracción del alto).'),
@@ -88,12 +93,22 @@ CONTROLES = [
         ('Ctrl+Mayús+F10', 'Relee LensDOF.cfg, LensDOF_perfiles.cfg y los shaders sin reiniciar DCS'),
         ('Ctrl+Mayús+F11', 'Siguiente modo de depuración: 0 normal, 1 mapa de desenfoque, 2 solo copia, 3 calcula sin escribir, 4 solo detecta'),
     ]),
-    ('Touch Portal (con Camera6DOF)', 'Acción «Profundidad de campo» del plugin de Camera6DOF, cuando incluya la conexión con DCS-Depth-of-Field. Cada botón saca un aviso en pantalla.', [
+    ('Touch Portal: profundidad de campo', 'Acción «Profundidad de campo» del plugin de Camera6DOF (v0.24.0 o posterior). Elegir no cambia nada: «tomar» lo aplica con la transición.', [
         ('Encender / apagar', 'Como Ctrl+Mayús+F12'),
-        ('Perfil siguiente / anterior', 'Cambia de perfil de lente'),
-        ('Abrir / Cerrar diafragma', 'Como Ctrl+Mayús+F7 / F8'),
-        ('Enfoque al avión (encender / apagar)', 'Enfoca el avión de la vista de avión o del seguimiento de Camera6DOF, o deja el enfoque automático de LensDOF'),
+        ('Foco: avión anterior / siguiente', 'Elige un avión de la misión para el foco (el primero de la lista es «Automático»); la cámara no se mueve'),
+        ('Foco: tomar', 'Lleva el foco al avión elegido en el tiempo de la transición; después lo deja fijo o, con «seguir al objetivo», lo sigue. Con «Automático» elegido, vuelve el autofoco'),
+        ('Foco: seguir al objetivo', 'Enciende / apaga que el foco siga al avión tomado'),
+        ('Foco: automático', 'Vuelve el enfoque automático (con la vista de avión o el seguimiento de Camera6DOF, al avión que lleva la cámara)'),
+        ('Diafragma: abrir / cerrar un paso', 'Elige el número f'),
+        ('Diafragma: tomar', 'Pasa al número f elegido en el tiempo de la transición'),
+        ('Lente: perfil anterior / siguiente', 'Elige perfil de lente'),
+        ('Lente: tomar', 'Pasa al perfil elegido mezclando las dos lentes en el tiempo de la transición'),
         ('Modo de enfoque automático', 'Centro, modelo más próximo al centro o modelo más cercano a la cámara'),
+        ('Aviso en pantalla', 'Enciende / apaga el aviso de LensDOF'),
+    ]),
+    ('Touch Portal: ajustes', 'Acción «Profundidad de campo: ajuste»: cualquier ajuste de la pestaña Ajustes (y el perfil por su nombre), al momento o con la transición. Varias en un botón componen ajustes rápidos.', [
+        ('Ajuste + valor', 'Por ejemplo «Número f» = 2.8, «Fuerza» = 3, «Perfil de lente» = Helios 44-2. No se guarda en LensDOF.cfg'),
+        ('Al momento / Con transición', 'Con transición, los números (f, fuerza, radio, efectos, luces) y el perfil cambian poco a poco'),
     ]),
     ('Archivos', 'En Saved Games\\DCS\\Scripts\\LensDOF\\ (el registro, en Saved Games\\DCS\\Logs\\).', [
         ('LensDOF.off', 'Si existe (vacío vale), LensDOF no se carga: para apagarlo sin desinstalar'),

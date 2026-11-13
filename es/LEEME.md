@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.6.0
+# DCS-Depth-of-Field v0.7.0
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -35,12 +35,20 @@ Funciona solo: al entrar en una misión enfoca lo que haya en el centro de la im
 | Ctrl+Mayús+F9 | Siguiente perfil de lente |
 | Ctrl+Mayús+F7 / F8 | Abre / cierra el diafragma un paso (f/1.4, 2, 2.8, 4, 5.6…) |
 
+Al cambiar de perfil o de diafragma sale un **aviso en pantalla** abajo en el centro (lo dibuja el propio mod, así que
+también se ve en multijugador). Se apaga con `osd = 0`.
+
 ### Enfoque
 
 Con `focus_mode = 1` (el del paquete) el mod busca, cada fotograma, los **modelos** (aviones, vehículos…) en una zona
 alrededor del centro de la imagen (`focus_area`) y enfoca al más próximo al centro; si no hay ninguno, enfoca lo que haya
 en el centro. Así el avión sigue enfocado aunque la cruz del centro caiga en el suelo, a su lado. El cambio de enfoque es
 suave (`focus_smooth`).
+
+El autofoco es **estable**: se queda con el avión que está enfocando mientras se vea. Otro avión solo se lo quita si
+está mejor colocado durante `focus_switch` segundos seguidos (0,4 s), así que un avión que cruza el centro no hace
+saltar el foco. Si el avión enfocado se tapa un momento (humo, otro avión), se mantiene su distancia durante
+`focus_hold` segundos (0,6 s).
 
 ### Con Camera6DOF
 
@@ -53,15 +61,26 @@ Camera6DOF manda cada fotograma la distancia exacta a ese avión. Así el enfoqu
 y acierta aunque el avión sea muy pequeño en la imagen. Sin avión, LensDOF vuelve solo a su enfoque automático. Para no
 usarlo, pon `focus_external = 0`.
 
-Camera6DOF también maneja LensDOF desde Touch Portal, con la acción *Profundidad de campo*:
+Camera6DOF (v0.24.0 o posterior) también maneja LensDOF desde **Touch Portal**. En la acción *Profundidad de campo*,
+elegir no cambia nada: el cambio llega al **tomar**, con una transición de `transition` segundos (2 s en el paquete),
+como un cambio de foco de cine:
 
-- encender o apagar;
-- cambiar de perfil;
-- abrir o cerrar el diafragma;
-- encender o apagar el enfoque al avión;
-- cambiar el modo de enfoque automático.
+- **Foco:** *avión anterior / siguiente* elige un avión de la misión (la lista es propia: puedes enfocar uno mientras la
+  cámara sigue a otro; la primera entrada es *Automático*). *Tomar* lleva el foco a ese avión y lo deja **fijo** a esa
+  distancia o, con *seguir al objetivo* encendido, lo **sigue**. *Automático* devuelve el enfoque automático.
+- **Diafragma:** *abrir / cerrar un paso* elige el número f; *tomar* pasa a él poco a poco.
+- **Lente:** *perfil anterior / siguiente* elige perfil; *tomar* pasa de una lente a la otra mezclando sus
+  características (las láminas cambian a mitad de camino, cuando el diafragma es un círculo).
+- *Encender / apagar*, *modo de enfoque automático* y *aviso en pantalla*.
 
-Touch Portal recibe además el perfil, el número f, la distancia enfocada y de dónde sale el enfoque.
+Cada elección saca un aviso en pantalla («Foco elegido: …», «Lente elegida: …»).
+
+La acción *Profundidad de campo: ajuste* cambia cualquier ajuste de `LensDOF.cfg` (y el perfil por su nombre), al
+momento o con la transición. Poniendo varias en un mismo botón de Touch Portal se componen **ajustes rápidos** (por
+ejemplo, «teleobjetivo de pasada»: perfil, número f y fuerza a la vez). Estos cambios no se guardan en `LensDOF.cfg`.
+
+Touch Portal recibe además el perfil y el número f (en uso y elegidos), la distancia enfocada, el avión elegido y su
+distancia, el avión tomado y el estado del foco (*Automático*, *Transición*, *Fijo*, *Siguiendo*).
 
 ### Cuánto desenfoca
 
@@ -173,6 +192,7 @@ pulsar Ctrl+Mayús+F10.
 | `strength` | 1.0 | Multiplicador artístico del desenfoque (1 = lente real) |
 | `max_radius` | 5.0 | Radio máximo del desenfoque, en % del ancho de la imagen (hasta 10) |
 | `samples` | 64 | Muestras del bokeh (calidad / coste); con discos grandes se usan hasta el triple |
+| `bokeh_lights` | 1 | Más bokeh en las luces pequeñas (reflejos del sol en el metal, luces de navegación); 0 = apagado |
 | `focus_mode` | 1 | 0 = centro; 1 = modelo más próximo al centro; 2 = modelo más cercano a la cámara |
 | `focus_area` | 0.6 | Alto de la zona donde se buscan modelos (fracción del alto de la imagen) |
 | `focus_manual` | 0 | Enfoque fijo en metros (0 = automático) |
@@ -180,6 +200,10 @@ pulsar Ctrl+Mayús+F10.
 | `focus_smooth` | 0.3 | Segundos que tarda el enfoque en llegar a la nueva distancia |
 | `focus_max` | 20000 | Enfoque máximo en metros (al mirar al cielo) |
 | `focus_spread` | 0.01 | Separación de los 5 puntos del centro (fracción del alto de la imagen) |
+| `focus_hold` | 0.6 | Segundos que se mantiene la distancia del avión enfocado si se tapa |
+| `focus_switch` | 0.4 | Segundos que otro avión tiene que estar mejor colocado para quitarle el enfoque |
+| `osd` | 1 | Aviso en pantalla al cambiar de perfil o de diafragma (y los de Camera6DOF) |
+| `transition` | 2.0 | Segundos de la transición al tomar foco, diafragma o perfil desde Camera6DOF / Touch Portal |
 | `vignette`, `ca_lateral`, `flare`, `breathing` | 1 | Multiplicadores de los efectos de lente del perfil (0 = apagado) |
 | `flare_threshold` | 16 | Una luz pequeña da destellos si es N veces más brillante que la media de la imagen (súbelo si salen demasiados) |
 | `breath_near`, `breath_far` | 20, 3000 | Distancias (m) de la respiración de foco: completa enfocando a `breath_near`, nada a `breath_far` |
@@ -192,8 +216,9 @@ La DLL deja la tabla global `LensDOF` en el entorno de los hooks de DCS (`Script
 | Función | Qué hace |
 |---|---|
 | `LensDOF.focus(m)` | Enfoque en metros. Hay que repetirlo cada fotograma: caduca a los 0,5 s. `0` o `nil` = automático. |
-| `LensDOF.set(nombre, valor)` | Cambia un ajuste en vivo (`enabled`, `debug`, `fnumber`, `strength`, `max_radius`, `samples`, `focus_mode`, `focus_area`, `focus_manual`, `focus_smooth`, `focus_external`, `vignette`, `ca_lateral`, `flare`, `flare_threshold`, `breathing`, `breath_near`, `breath_far`). |
-| `LensDOF.profile([x])` | Elige un perfil por nombre, por número, o con `'+1'` / `'-1'`. Devuelve el perfil en uso. |
+| `LensDOF.set(nombre, valor [, s])` | Cambia en vivo cualquier ajuste de `LensDOF.cfg` (y `'profile'` con el nombre). Con `s` segundos, los números (`fnumber`, `strength`, `max_radius`, efectos, `bokeh_lights`, `sensor_mm`) y el perfil cambian poco a poco. Devuelve `false` si no conoce el ajuste. |
+| `LensDOF.profile([x [, s]])` | Elige un perfil por nombre, por número, o con `'+1'` / `'-1'`; con `s` segundos, mezclando las dos lentes. Devuelve el perfil en uso. |
+| `LensDOF.osd(texto [, s])` | Aviso en pantalla durante `s` segundos (2,5 por defecto), si `osd = 1`. Solo ASCII (las vocales con acento y la ñ pierden la tilde). |
 | `LensDOF.profiles()` | Lista de perfiles. |
 | `LensDOF.aperture(paso)` | `1` cierra un paso, `-1` abre uno. Devuelve el número f. |
 | `LensDOF.info()` | Estado: perfil, número f, distancia enfocada (`focus`), de dónde sale (`source`), FOV… |

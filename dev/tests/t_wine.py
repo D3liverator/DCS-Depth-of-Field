@@ -77,11 +77,11 @@ try:
     imgs = {}
     sinfx = dict(vignette=0, ca_lateral=0, flare=0, breathing=0)
 
-    def dibujar(name, secs, sol=None, **cfg):
+    def dibujar(name, secs, sol=None, entorno=None, **cfg):
         sg = sandbox(name, **cfg)
         raw = os.path.join(sg, 'img.raw')
         r = subprocess.run(['xvfb-run', '-a', 'wine', exe, winpath(os.path.join(sg, 'Scripts', 'LensDOF')), '1', winpath(raw),
-                            str(secs)] + ([str(sol[0]), str(sol[1])] if sol else []), cwd=sg, env=ENV, capture_output=True,
+                            str(secs)] + ([str(sol[0]), str(sol[1])] if sol else []), cwd=sg, env=dict(ENV, **(entorno or {})), capture_output=True,
                            text=True, timeout=300)
         good = 'ok' in r.stdout.split()
         ok(good, 'prueba_d3d %s' % name + ('' if good else ': ' + (r.stdout + r.stderr)[-300:]))
@@ -150,6 +150,24 @@ try:
         ok(dentro > 12, 'primer plano: por dentro del borde del avion se ve el fondo (-%.1f de azul)' % dentro)
         lejos = abs(br(pn, 40, 60) - br(a0, 40, 60))
         ok(lejos < 2, 'primer plano: lejos del avion el fondo enfocado no cambia (%.1f)' % lejos)
+
+    # aviso en pantalla (v0.7): texto abajo en el centro sobre una caja oscura; con osd = 0 no sale
+    po, _ = dibujar('aviso', 2, entorno={'LENSDOF_PRUEBA_AVISO': 'Helios 44-2  f/2.0'}, strength=100, max_radius=5, **sinfx)
+    pn0, _ = dibujar('sinaviso', 2, entorno={'LENSDOF_PRUEBA_AVISO': 'Helios 44-2  f/2.0'}, osd=0, strength=100, max_radius=5, **sinfx)
+    if po is not None and pn0 is not None and imgs.get(1) is not None:
+        caja = po[150:170, 90:230]
+        dif = np.abs(po - imgs[1]).mean(axis=2)
+        ok(dif[150:170, 90:230].mean() > 10 and caja.max() > 150 and np.median(caja) < 90,
+           'aviso en pantalla: letras claras sobre caja oscura (dif. %.1f, max %.0f, mediana %.0f)' % (dif[150:170, 90:230].mean(), caja.max(), np.median(caja)))
+        ok(dif[:140].max() < 2, 'aviso en pantalla: el resto de la imagen no cambia (%.1f)' % dif[:140].max())
+        ok(np.abs(pn0 - imgs[1]).max() < 2, 'osd = 0: no sale el aviso')
+
+    # autofoco estable (v0.7): el avion desaparece 0,3 s de cada 0,5 s (tapado por el humo); con focus_hold se mantiene su
+    # distancia y el enfoque no se va al fondo
+    _, lgp = dibujar('parpadeo', 11, entorno={'LENSDOF_PARPADEO': '1'}, strength=100, max_radius=5, focus_hold=0.6, **sinfx)
+    m = re.findall(r'enfoque ([\d.]+) m \(buscado ([\d.]+) m en (\w+)', lgp)
+    ok(m and abs(float(m[-1][0]) - 30) < 1.5 and m[-1][2] == 'modelo',
+       'autofoco estable: el avion que se tapa a ratos sigue enfocado (%s)' % (m[-1:] if m else lgp[-200:]))
 
     # efectos de lente (perfil Anamorfico): sin efectos frente a efectos al doble
     f0, _ = dibujar('fx0', 2, profile='Anamorfico', strength=100, max_radius=5, **sinfx)

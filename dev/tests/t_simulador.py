@@ -30,7 +30,7 @@ H, W = dist.shape
 for name, p in P.items():
     L = B.params(p, 0)
     k = B.lente_k(W, 40.0, fov_deg=10.0, fnum=L['f'], strength=2.5)
-    img, coc = B.render(col, dist, L, 40.0, k, maxR=0.035 * W, samples=32)
+    img, coc = B.render(col, dist, L, 40.0, k, maxR=0.035 * W, samples=32, lights=0.0)   # sin el realce de las luces: la luz se conserva
     ok(np.isfinite(img).all(), '%s: sin NaN ni infinitos' % name)
     foc = (dist == 40.0)
     inner = foc & np.roll(foc, 3, 0) & np.roll(foc, -3, 0) & np.roll(foc, 3, 1) & np.roll(foc, -3, 1)
@@ -111,6 +111,19 @@ cx = int(W * (0.12 + 6 * 0.12))
 ok(abs(img[100, cx + 7, 0] - img[100, cx + 20, 0]) < 0.05, 'sin halo junto a lo enfocado (%.2f frente a %.2f)'
    % (img[100, cx + 7, 0], img[100, cx + 20, 0]))
 
+# mas bokeh en las luces: los discos de las luces pequenas desenfocadas brillan mas; lo enfocado no cambia
+col, dist = B.escena_discos(320, 180)
+H, W = dist.shape
+L = B.params(P['Moderno'], 0)
+kk = B.lente_k(W, 20.0, fov_deg=10.0, fnum=L['f'], strength=4.0)
+i0, coc = B.render(col, dist, L, 20.0, kk, maxR=0.06 * W, samples=32, lights=0.0)
+i1, _ = B.render(col, dist, L, 20.0, kk, maxR=0.06 * W, samples=32, lights=1.0)
+des = np.abs(coc) > 4
+r = B.lum(i1)[des].max() / max(B.lum(i0)[des].max(), 1e-6)
+ok(r > 1.3, 'mas bokeh en las luces: los discos brillan mas (x%.2f)' % r)
+enf = np.abs(coc) < 0.3
+ok(not enf.any() or np.abs(i1[enf] - i0[enf]).max() < 1e-6, 'mas bokeh en las luces: lo enfocado no cambia')
+
 # el simulador sigue al hlsl
 hlsl = open(os.path.join(B.LENS, 'lensdof.hlsl')).read()
 for frag in ('float2 e = float2(dir.x * lSqueeze, dir.y);', 'float m = th - seg * floor(th / seg) - seg * 0.5;',
@@ -119,7 +132,8 @@ for frag in ('float2 e = float2(dir.x * lSqueeze, dir.y);', 'float m = th - seg 
              'smooth01(0.6, 1.0, r / max(R, 1.0e-3)) * 2.0', 'saturate(log2(1.0 + lumOf(c)) - 1.0)',
              'nA += cov.g * rn * rn / ((float)nn * max(cq * cq, 0.25));', 'log2(max(rn, 1.0))', 'saturate(B.a * 4.0)',
              'float wb = 1.0 - smooth01(0.25, 1.0, -s);', 'float gap = length(float2(max(abs(dx) - 1, 0), max(abs(dy) - 1, 0)))',
-             '(1.0 - saturate(t))'):
+             '(1.0 - saturate(t))', 'float g = saturate((l / max(ring, 1.0e-4) - 3.0) / 6.0) * saturate(log2(1.0 + l / max(stateAt(2).w, 1.0e-4)) - 1.0);',
+             'c.rgb *= 1.0 + lLights * 3.0 * g;'):
     ok(frag in hlsl, 'hlsl: ' + frag)
 src = open(os.path.join(AQUI, '..', 'native', 'lensdof.c')).read()
 for frag in ('clampf(1.0f - st / 2.5f, 0.0f, 1.0f)', 'clampf(1.0f - st / 3.0f, 0.0f, 1.0f)',

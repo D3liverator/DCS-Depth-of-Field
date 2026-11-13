@@ -67,7 +67,8 @@ cbuffer LensParams : register(b0)
 	float  pFocusMode;		// 0 centro, 1 modelo mas proximo al centro, 2 modelo mas cercano a la camara
 	float  pFocusArea;		// alto de la zona donde se buscan modelos (fraccion del alto de la imagen)
 	float  pFocusExt;		// enfoque externo en metros (API de Lua); 0 = no hay
-	float  pPad1, pPad2;
+	float  pFocusHold;		// s: si el modelo enfocado se pierde, se mantiene su distancia este tiempo
+	float  pFocusSwitch;	// s: otro modelo tiene que ganar este tiempo seguido para quitarle el enfoque
 	// perfil de lente (LensDOF_perfiles.cfg), ya ajustado por la DLL a lo cerrado que este el diafragma
 	float  lBlades;			// laminas (0 = circulo)
 	float  lRotation;		// giro del poligono (rad)
@@ -80,7 +81,7 @@ cbuffer LensParams : register(b0)
 	float  lCA;				// aberracion cromatica del bokeh
 	float  lHighlight;		// realce de luces fuertes
 	float  lGlow;			// halo a plena apertura
-	float  lPad;
+	float  lLights;			// realce de las luces pequenas en lo desenfocado (bokeh_lights)
 	// efectos de lente sobre toda la imagen (perfil x multiplicador de LensDOF.cfg)
 	float  eVignette;		// vineteo: oscurecimiento de las esquinas (0..1)
 	float  eCALat;			// aberracion cromatica lateral: separacion de rojo y azul en las esquinas (fraccion del ancho)
@@ -94,6 +95,12 @@ cbuffer LensParams : register(b0)
 	float  eStreakStep;		// separacion de las tomas de la raya en esta pasada (la pone la DLL: 1 y luego mas)
 	float  eBlurDir;		// CS_GBlur: 0 horizontal, 1 vertical (la pone la DLL)
 	float  ePad2, ePad3, ePad4, ePad5, ePad6;
+	// aviso en pantalla (la DLL; texto ASCII de hasta 64 caracteres, 4 por uint)
+	float  oAlpha;			// 0 = sin aviso
+	float  oLen;			// caracteres
+	float  oScale;			// px por pixel de la fuente (8x16)
+	float  oPad;
+	uint4  oText[4];
 };
 
 // Estado que se conserva entre fotogramas (en la GPU):
@@ -102,7 +109,9 @@ cbuffer LensParams : register(b0)
 //   [2] = (punto de enfoque x, y en px, origen: 0 centro / 1 modelo / 2 externo / 3 fijo, luminancia media de la imagen)
 //   [3] = (sol o luz dominante x, y en uv, energia relativa 0..1, 1 si es valido)    (CS_SunReduce; fantasmas)
 //   [4] = (color de esa luz, normalizado a luminancia 1; 1 si la posicion es la del sol de DCS)
-// (bufer tipado R32_FLOAT de 20 valores: la lectura de un UAV tipado solo esta garantizada en D3D11 con R32)
+//   [5] = (modelo enfocado: x, y en px, distancia, 1 si lo hay)                                     (autofoco estable)
+//   [6] = (s que lleva ganando otro modelo, s que lleva perdido el enfocado, 0, 0)
+// (bufer tipado R32_FLOAT de 32 valores: la lectura de un UAV tipado solo esta garantizada en D3D11 con R32)
 RWBuffer<float> uState : register(u0);
 Buffer<float>   sState : register(t3);
 float4 stateAt(uint i) { return float4(sState[i * 4], sState[i * 4 + 1], sState[i * 4 + 2], sState[i * 4 + 3]); }
@@ -224,6 +233,7 @@ float shapeR(float2 dir, float2 sp)
 groupshared uint gsKey;
 groupshared uint gsDmin, gsDmax;
 groupshared uint gsWinX, gsWinY, gsWinD;
+groupshared uint gsIncKey, gsIncX, gsIncY, gsIncD;	// el modelo que ya estaba enfocado (o el mas parecido)
 groupshared float gsLum[FGX * FGY];
 
 [numthreads(FGX, FGY, 1)]
@@ -234,6 +244,7 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 		gsDmin = asuint(1.0e9);
 		gsDmax = 0;
 		gsWinX = 0; gsWinY = 0; gsWinD = asuint(0.0);
+		gsIncKey = 0xFFFFFFFF; gsIncX = 0; gsIncY = 0; gsIncD = asuint(0.0);
 	}
 	GroupMemoryBarrierWithGroupSync();
 
@@ -251,6 +262,12 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 	uint best = 0xFFFFFFFF;
 	int2 bestP = c;
 	float bestD = 0.0;
+	// autofoco estable: se busca tambien el modelo que ya estaba enfocado (cerca de su punto y a una distancia parecida)
+	float4 prevM = float4(uState[20], uState[21], uState[22], uState[23]);
+	float incR = 0.08 * pSize.y;
+	uint inc = 0xFFFFFFFF;
+	int2 incP = c;
+	float incD = 0.0;
 	if (pFocusMode > 0.5) {
 		[unroll] for (uint j = 0; j < 4; ++j) {
 			float2 sub = float2(j & 1, j >> 1) * 0.5 + 0.25;
@@ -264,13 +281,22 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 				else
 					key = asuint(dq);																			// mas cercano
 				if (key < best) { best = key; bestP = p; bestD = dq; }
+				float dpx = length(float2(p) - prevM.xy);
+				if (prevM.w > 0.5 && prevM.z > 0.0 && dpx < incR && abs(log(dq / prevM.z)) < 0.3) {
+					uint ik = (min((uint)dpx, 4095u) << 20) | min((uint)(dq * 0.1), 1048575u);
+					if (ik < inc) { inc = ik; incP = p; incD = dq; }
+				}
 			}
 		}
 		InterlockedMin(gsKey, best);
+		InterlockedMin(gsIncKey, inc);
 	}
 	GroupMemoryBarrierWithGroupSync();
 	if (best != 0xFFFFFFFF && best == gsKey) {
 		gsWinX = (uint)bestP.x; gsWinY = (uint)bestP.y; gsWinD = asuint(bestD);
+	}
+	if (inc != 0xFFFFFFFF && inc == gsIncKey) {
+		gsIncX = (uint)incP.x; gsIncY = (uint)incP.y; gsIncD = asuint(incD);
 	}
 	GroupMemoryBarrierWithGroupSync();
 	if (gi != 0) return;
@@ -285,7 +311,35 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 	float target = dc;
 	float2 fp = float2(c);
 	float origin = 0.0;
-	if (gsKey != 0xFFFFFFFF) { target = asfloat(gsWinD); fp = float2(gsWinX, gsWinY); origin = 1.0; }
+	// autofoco estable: el modelo enfocado sigue mientras se vea; otro se lo quita solo si gana pFocusSwitch s
+	// seguidos; si se pierde (tapado por el humo u otro avion), se mantiene su distancia pFocusHold s
+	float chT = uState[24], holdT = uState[25];
+	float2 mP = float2(c);
+	float mD = 0.0;
+	bool useM = false;
+	if (pFocusMode > 0.5) {
+		bool haveB = gsKey != 0xFFFFFFFF, haveI = gsIncKey != 0xFFFFFFFF;
+		float2 bP = float2(gsWinX, gsWinY), iP = float2(gsIncX, gsIncY);
+		float bD = asfloat(gsWinD), iD = asfloat(gsIncD);
+		if (haveI) {
+			holdT = 0.0;
+			bool same = haveB && length(bP - iP) < incR && abs(log(bD / max(iD, 1.0e-3))) < 0.3;
+			if (!haveB || same) { chT = 0.0; mP = same ? bP : iP; mD = same ? bD : iD; }
+			else {
+				chT += pDt;
+				if (chT >= pFocusSwitch) { chT = 0.0; mP = bP; mD = bD; } else { mP = iP; mD = iD; }
+			}
+			useM = true;
+		} else if (prevM.w > 0.5 && holdT < pFocusHold) {
+			holdT += pDt; chT = 0.0; mP = prevM.xy; mD = prevM.z; useM = true;
+		} else if (haveB) {
+			holdT = 0.0; chT = 0.0; mP = bP; mD = bD; useM = true;
+		}
+	}
+	uState[20] = useM ? mP.x : prevM.x; uState[21] = useM ? mP.y : prevM.y;
+	uState[22] = useM ? mD : prevM.z; uState[23] = useM ? 1.0 : 0.0;
+	uState[24] = chT; uState[25] = holdT;
+	if (useM) { target = mD; fp = mP; origin = 1.0; }
 	if (pFocusManual > 0.0) { target = pFocusManual; fp = float2(c); origin = 3.0; }
 	if (pFocusExt > 0.0) { target = pFocusExt; fp = float2(c); origin = 2.0; }
 	target = clamp(target, 0.1, pFocusMax);
@@ -383,6 +437,20 @@ void CS_Pre(uint3 id : SV_DispatchThreadID)
 	if (any(id.xy >= (uint2)pHalf)) return;
 	float4 c = tHalf.Load(int3(id.xy, 0));
 	float s = c.a * 0.5;						// CoC con signo, px de media resolucion
+	if (lLights > 1.0e-3 && abs(s) >= 0.5) {
+		// mas bokeh en las luces: un punto mucho mas claro que lo que lo rodea (reflejo del sol en el metal, luces de
+		// navegacion) se refuerza en lo desenfocado, para que de un disco como en una foto
+		float ring = 0.0;
+		int2 lim = int2(pHalf) - 1;
+		[unroll] for (int k = 0; k < 8; ++k) {
+			float a = (float)k * 0.785398;
+			ring += lumOf(tHalf.Load(int3(clamp(int2(id.xy) + int2(round(float2(cos(a), sin(a)) * 3.0)), int2(0, 0), lim), 0)).rgb);
+		}
+		ring *= 0.125;
+		float l = lumOf(c.rgb);
+		float g = saturate((l / max(ring, 1.0e-4) - 3.0) / 6.0) * saturate(log2(1.0 + l / max(stateAt(2).w, 1.0e-4)) - 1.0);
+		c.rgb *= 1.0 + lLights * 3.0 * g;
+	}
 	float h = highW(c.rgb);
 	float wf = smooth01(0.25, 1.0, s) * h;
 	float wn = smooth01(0.25, 1.0, -s) * h;
@@ -764,6 +832,81 @@ float3 ghostsAt(float2 uv)
 	return acc * src * s3.z * max(stateAt(2).w, 1.0e-3) * 3.0;
 }
 
+// ----- Aviso en pantalla (OSD): texto abajo en el centro, sobre una caja oscura --------------------------------------
+// FUENTE-INICIO (generado por dev/native/fuente.py: no editar a mano)
+// mapa de bits 8x16 de DejaVu Sans Mono Bold, caracteres 32-126; 4 filas de 8 bits por componente
+static const uint4 FONT[95] = {
+	uint4(0x00000000, 0x00000000, 0x00000000, 0x00000000), uint4(0x18000000, 0x18181818, 0x18180018, 0x00000000), uint4(0x26000000, 0x00262626, 0x00000000, 0x00000000),
+	uint4(0x00000000, 0x24fe6848, 0x12167f34, 0x00000000), uint4(0x08080000, 0x3c0e1e3c, 0x3c7e6878, 0x00000808), uint4(0x0e000000, 0x184e0b0b, 0x70d0d072, 0x00000000),
+	uint4(0x1c000000, 0xde0c0c26, 0xfc7673f3, 0x00000000), uint4(0x18000000, 0x00181818, 0x00000000, 0x00000000), uint4(0x18183000, 0x0c0c0818, 0x18181808, 0x00000030),
+	uint4(0x18080c00, 0x10101818, 0x08181818, 0x0000000c), uint4(0x18000000, 0x5a3c3c5a, 0x00000018, 0x00000000), uint4(0x00000000, 0x7f181818, 0x1818187f, 0x00000000),
+	uint4(0x00000000, 0x00000000, 0x18180000, 0x00000c18), uint4(0x00000000, 0x3c000000, 0x0000003c, 0x00000000), uint4(0x00000000, 0x00000000, 0x18180000, 0x00000000),
+	uint4(0x60000000, 0x10303020, 0x040c0818, 0x00000206), uint4(0x3c000000, 0x7e7e6666, 0x3c666666, 0x00000000), uint4(0x1e000000, 0x18181818, 0x7e181818, 0x00000000),
+	uint4(0x3c000000, 0x30706032, 0x7e060c18, 0x00000000), uint4(0x3c000000, 0x603c6062, 0x3c626060, 0x00000000), uint4(0x30000000, 0x32363c38, 0x3030307e, 0x00000000),
+	uint4(0x3e000000, 0x723e0606, 0x3c726060, 0x00000000), uint4(0x3c000000, 0x663e0606, 0x3c666666, 0x00000000), uint4(0x7e000000, 0x38303060, 0x0c0c1818, 0x00000000),
+	uint4(0x3c000000, 0x663c6666, 0x3c666666, 0x00000000), uint4(0x3c000000, 0x76666676, 0x1c32607c, 0x00000000), uint4(0x00000000, 0x00181800, 0x18180000, 0x00000000),
+	uint4(0x00000000, 0x00181800, 0x18180000, 0x00000c18), uint4(0x00000000, 0x1e784000, 0x40781e07, 0x00000000), uint4(0x00000000, 0x7f7f0000, 0x007f7f00, 0x00000000),
+	uint4(0x00000000, 0x780e0200, 0x020e7860, 0x00000000), uint4(0x3c000000, 0x18306060, 0x18180018, 0x00000000), uint4(0x3c000000, 0x4d4b7a46, 0x7a4b4d4d, 0x00007846),
+	uint4(0x18000000, 0x26343c3c, 0xc362667e, 0x00000000), uint4(0x3e000000, 0x3e666666, 0x3e666666, 0x00000000), uint4(0x38000000, 0x0606064c, 0x384c0606, 0x00000000),
+	uint4(0x3e000000, 0x66666676, 0x3e766666, 0x00000000), uint4(0x7e000000, 0x7e060606, 0x7e060606, 0x00000000), uint4(0x7e000000, 0x7e060606, 0x06060606, 0x00000000),
+	uint4(0x38000000, 0x7606064e, 0x7c6c6666, 0x00000000), uint4(0x66000000, 0x7e666666, 0x66666666, 0x00000000), uint4(0x7e000000, 0x18181818, 0x7e181818, 0x00000000),
+	uint4(0x3c000000, 0x30303030, 0x3e323030, 0x00000000), uint4(0x66000000, 0x1e1e3e36, 0xe6663636, 0x00000000), uint4(0x06000000, 0x06060606, 0x7e060606, 0x00000000),
+	uint4(0x67000000, 0x5b7f7f67, 0x4343435b, 0x00000000), uint4(0x66000000, 0x7a6e6e66, 0x62727272, 0x00000000), uint4(0x3c000000, 0x66666666, 0x3c666666, 0x00000000),
+	uint4(0x3e000000, 0x66666666, 0x0606063e, 0x00000000), uint4(0x3c000000, 0x66666666, 0x3c666666, 0x00002070), uint4(0x3e000000, 0x66666666, 0xe666363e, 0x00000000),
+	uint4(0x3c000000, 0x3c0e0646, 0x3c626070, 0x00000000), uint4(0x7e000000, 0x18181818, 0x18181818, 0x00000000), uint4(0x66000000, 0x66666666, 0x3c666666, 0x00000000),
+	uint4(0x63000000, 0x26666666, 0x1c3c3c3c, 0x00000000), uint4(0xc3000000, 0x5a5bdbc3, 0x6666767e, 0x00000000), uint4(0x67000000, 0x183c3c66, 0x63663c3c, 0x00000000),
+	uint4(0xe3000000, 0x1c3c7666, 0x18181818, 0x00000000), uint4(0x7e000000, 0x18387060, 0x7e060e1c, 0x00000000), uint4(0x08083800, 0x08080808, 0x08080808, 0x00000038),
+	uint4(0x02000000, 0x080c0406, 0x30301018, 0x00006020), uint4(0x18181c00, 0x18181818, 0x18181818, 0x0000001c), uint4(0x18000000, 0x0062363c, 0x00000000, 0x00000000),
+	uint4(0x00000000, 0x00000000, 0x00000000, 0x00ff0000), uint4(0x080c0000, 0x00000000, 0x00000000, 0x00000000), uint4(0x00000000, 0x60623c00, 0x7e66667e, 0x00000000),
+	uint4(0x06060600, 0x66663e06, 0x3e666666, 0x00000000), uint4(0x00000000, 0x064c3800, 0x384c0606, 0x00000000), uint4(0x60606000, 0x66767c60, 0x7c766666, 0x00000000),
+	uint4(0x00000000, 0x66663c00, 0x3c46067e, 0x00000000), uint4(0x18187000, 0x18187e18, 0x18181818, 0x00000000), uint4(0x00000000, 0x66767c00, 0x7c766666, 0x003c6260),
+	uint4(0x06060600, 0x66663e06, 0x66666666, 0x00000000), uint4(0x00181800, 0x18181e00, 0x7e181818, 0x00000000), uint4(0x00181800, 0x18181c00, 0x18181818, 0x001e1818),
+	uint4(0x06060600, 0x1e366606, 0x6666361e, 0x00000000), uint4(0x0c0c0e00, 0x0c0c0c0c, 0x78180c0c, 0x00000000), uint4(0x00000000, 0x5b5b7f00, 0x5b5b5b5b, 0x00000000),
+	uint4(0x00000000, 0x66663e00, 0x66666666, 0x00000000), uint4(0x00000000, 0x66663c00, 0x3c666666, 0x00000000), uint4(0x00000000, 0x66663e00, 0x3e666666, 0x00060606),
+	uint4(0x00000000, 0x66767c00, 0x7c766666, 0x00606060), uint4(0x00000000, 0x0c1c7c00, 0x0c0c0c0c, 0x00000000), uint4(0x00000000, 0x0e263c00, 0x3c62703c, 0x00000000),
+	uint4(0x0c000000, 0x0c0c7e0c, 0x78180c0c, 0x00000000), uint4(0x00000000, 0x66666600, 0x7c766666, 0x00000000), uint4(0x00000000, 0x66666600, 0x183c3c34, 0x00000000),
+	uint4(0x00000000, 0x5bc3c300, 0x66767e5a, 0x00000000), uint4(0x00000000, 0x3c3c6600, 0x66363c18, 0x00000000), uint4(0x00000000, 0x66666600, 0x183c3c3c, 0x000e1c18),
+	uint4(0x00000000, 0x38707e00, 0x7e0e0c18, 0x00000000), uint4(0x18187000, 0x0e181818, 0x18181818, 0x00000070), uint4(0x18181800, 0x18181818, 0x18181818, 0x00001818),
+	uint4(0x18180e00, 0x70181818, 0x18181818, 0x0000000e), uint4(0x00000000, 0x0e000000, 0x00000070, 0x00000000)
+};
+// FUENTE-FIN
+
+// devuelve 1 en los pixeles de las letras; box = 1 en la caja del aviso
+float osdAt(float2 px, out float box)
+{
+	box = 0.0;
+	if (oAlpha < 0.001 || oLen < 0.5) return 0.0;
+	float sc = max(oScale, 1.0);
+	float cw = 8.0 * sc, ch = 16.0 * sc, pad = 6.0 * sc;
+	float w = oLen * cw;
+	float2 q = px - float2(floor((pSize.x - w) * 0.5), floor(pSize.y * 0.86));
+	if (q.x < -pad || q.y < -pad || q.x >= w + pad || q.y >= ch + pad) return 0.0;
+	box = 1.0;
+	if (q.x < 0.0 || q.y < 0.0 || q.x >= w || q.y >= ch) return 0.0;
+	uint ci = (uint)(q.x / cw);
+	uint gx = (uint)((q.x - (float)ci * cw) / sc);
+	uint gy = (uint)(q.y / sc);
+	uint4 tw = oText[min(ci >> 4, 3u)];
+	uint j = (ci >> 2) & 3u;
+	uint word = (j == 0u) ? tw.x : (j == 1u) ? tw.y : (j == 2u) ? tw.z : tw.w;
+	uint code = (word >> ((ci & 3u) * 8u)) & 255u;
+	if (code < 33u || code > 126u) return 0.0;
+	uint4 g = FONT[code - 32u];
+	uint k = gy >> 2;
+	uint row = (k == 0u) ? g.x : (k == 1u) ? g.y : (k == 2u) ? g.z : g.w;
+	return (float)((row >> ((gy & 3u) * 8u + gx)) & 1u);
+}
+
+// el aviso sobre la imagen HDR: blanco y caja oscura en proporcion a la luminancia media (el tone mapping los deja
+// legibles con cualquier luz)
+float3 withOsd(float3 o, float text, float box)
+{
+	if (box < 0.5) return o;
+	float lv = max(stateAt(2).w, 1.0e-3);
+	o = lerp(o, min(o, lv * 0.15), 0.65 * oAlpha);
+	return lerp(o, lv * 10.0, text * oAlpha);
+}
+
 float4 PS_Composite(VSOut i) : SV_Target0
 {
 	int2 p = int2(i.pos.xy);
@@ -794,13 +937,15 @@ float4 PS_Composite(VSOut i) : SV_Target0
 	}
 
 	float3 sharp = tColor.Load(int3(p, 0)).rgb;
+	float obox;
+	float otext = osdAt(i.pos.xy, obox);
 	bool whole = abs(eBreath) > 1.0e-5 || eCALat > 1.0e-6 || eVignette > 1.0e-4 || eStreak > 1.0e-4 || eGhosts > 1.0e-4;
 	float3 o;
 	if (!whole) {
 		// solo profundidad de campo: lo enfocado no se escribe (conserva intactas las muestras MSAA de DCS)
 		float t;
 		o = dofAt(i.uv, st, maxR, t);
-		if (!(t > 0.002) && !(lGlow > 0.001 && st.w > 0.5)) discard;
+		if (!(t > 0.002) && !(lGlow > 0.001 && st.w > 0.5) && obox < 0.5) discard;
 	} else {
 		// efectos sobre toda la imagen: se escribe todo
 		float2 c = float2(0.5, 0.5);
@@ -821,5 +966,5 @@ float4 PS_Composite(VSOut i) : SV_Target0
 		if (eVignette > 1.0e-4) o *= lerp(1.0, pow(saturate(1.0 - 0.55 * r2), 2.0), saturate(eVignette));
 	}
 	if (any(isnan(o)) || any(isinf(o))) o = sharp;	// nunca dejar pasar un NaN al tone mapping
-	return float4(o, 1.0);
+	return float4(withOsd(o, otext, obox), 1.0);
 }

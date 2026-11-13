@@ -143,7 +143,7 @@ def nivel(rad, n):
     return np.log2(np.maximum(rad * 1.7724539 / np.sqrt(n), 1.0))
 
 
-def render(color, dist, L, S, k, maxR, samples=64, seed=1):
+def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
     """color HxWx3 (HDR lineal), dist HxW (m). Devuelve la imagen compuesta y el CoC (px completos, con signo)."""
     H, W = dist.shape
     hh, hw = (H + 1) // 2, (W + 1) // 2
@@ -160,6 +160,18 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1):
     s = hc * 0.5                                              # CoC con signo, px de media resolucion
     hw_ = lambda c: 1 + L['high'] * np.clip(np.log2(1 + lum(c)) - 1, 0, 1)
     sm = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
+    if lights > 1e-3:
+        # CS_Pre: mas bokeh en las luces (un punto mucho mas claro que su anillo a 3 px, en lo desenfocado)
+        lavg = math.exp(np.log(np.maximum(lum(half), 1e-4)).mean())
+        ring = np.zeros((hh, hw))
+        for kk in range(8):
+            a = kk * 0.785398
+            ox, oy = int(round(math.cos(a) * 3.0)), int(round(math.sin(a) * 3.0))
+            ring += lum(half[np.clip(hy + oy, 0, hh - 1), np.clip(hx + ox, 0, hw - 1)])
+        ring *= 0.125
+        l = lum(half)
+        g = np.clip((l / np.maximum(ring, 1e-4) - 3.0) / 6.0, 0, 1) * np.clip(np.log2(1.0 + l / max(lavg, 1e-4)) - 1.0, 0, 1)
+        half = half * np.where(np.abs(s) >= 0.5, 1.0 + lights * 3.0 * g, 1.0)[..., None]
     # CS_Pre: capas premultiplicadas (detras y delante del enfoque) y sus piramides (GenerateMips)
     h = hw_(half)
     wf = sm(0.25, 1.0, s) * h

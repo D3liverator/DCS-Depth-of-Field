@@ -174,7 +174,8 @@ int main(int argc, char **argv) {
 		float s2[8] = { 0.30f, 0.40f, 0.62f, 0.62f, depthOf(AVION_M), 0.3f, 0.6f, 1.6f };	/* avion un poco a la izquierda del centro */
 		ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, s2, 0, 0);
 		ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 1 << 3);
-		ID3D11DeviceContext_Draw(c, 3, 0);
+		/* LENSDOF_PARPADEO=1: el avion desaparece 0,3 s de cada 0,5 s (como tapado por el humo): prueba del autofoco estable */
+		if (!getenv("LENSDOF_PARPADEO") || (GetTickCount64() - t0) % 500 >= 300) ID3D11DeviceContext_Draw(c, 3, 0);
 		/* reflejo grande y muy claro arriba a la izquierda (como el sol en la cabina): no debe dar destellos */
 		float s4[8] = { 0.05f, 0.05f, 0.35f, 0.25f, depthOf(FONDO_M), 40.0f, 40.0f, 40.0f };
 		ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, s4, 0, 0);

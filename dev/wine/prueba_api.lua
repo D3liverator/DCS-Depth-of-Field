@@ -36,6 +36,36 @@ LensDOF.focus(120)
 local t0 = os.clock(); while os.clock() - t0 < 0.7 do end
 ok(LensDOF.info().external == 0, 'el enfoque externo caduca a los 0,5 s')
 ok(i.profile == 'Helios 44-2' and i.profile_i == 2 and i.fopen == 2, 'info: perfil, numero y apertura maxima')
+-- v0.7: transiciones, mezcla de perfiles, aviso en pantalla y todos los ajustes
+local function wait(s) local t = os.clock(); while os.clock() - t < s do end end
+LensDOF.set('fnumber', 2.8)
+ok(LensDOF.set('fnumber', 8, 0.6) == true and LensDOF.info().transitioning == true, 'set con segundos: transicion en marcha')
+wait(0.3)
+local fm = LensDOF.info().fnumber
+ok(fm > 2.9 and fm < 7.9, string.format('a mitad de la transicion, entre f/2.8 y f/8 (f/%.2f)', fm))
+wait(0.45)
+ok(math.abs(LensDOF.info().fnumber - 8) < 1e-3 and LensDOF.info().transitioning == false, 'al acabar la transicion: f/8')
+LensDOF.set('fnumber', 0)
+ok(LensDOF.profile('Moderno', 0.6) == 'Moderno' and LensDOF.info().transitioning == true, 'perfil con segundos: mezcla en marcha')
+wait(0.3)
+fm = LensDOF.info().fnumber
+ok(fm > 1.45 and fm < 1.95, string.format('a mitad de la mezcla Helios (f/2) -> Moderno (f/1.4): f/%.2f', fm))
+wait(0.45)
+ok(math.abs(LensDOF.info().fnumber - 1.4) < 1e-3 and LensDOF.info().transitioning == false, 'al acabar la mezcla: f/1.4 del Moderno')
+ok(LensDOF.set('profile', 'Jupiter-9') == true and LensDOF.profile() == 'Jupiter-9', 'set profile por nombre')
+ok(LensDOF.set('profile', 'no existe') == false, 'set profile desconocido: false')
+ok(LensDOF.osd('Prueba de aviso') == true, 'osd: se muestra')
+LensDOF.set('osd', 0)
+ok(LensDOF.osd('x') == false and LensDOF.info().osd == false, 'osd = 0: no se muestra')
+LensDOF.set('osd', 1)
+local vals = { bokeh_lights = 2, focus_hold = 1, focus_switch = 0.5, transition = 3, strength = 2, max_radius = 4, samples = 48,
+  vignette = 0.5, ca_lateral = 0.5, flare = 0.5, breathing = 0.5, focus_area = 0.4, focus_smooth = 0.5, sensor_mm = 24 }
+local bad = {}
+for k, v in pairs(vals) do
+  if LensDOF.set(k, v) ~= true or math.abs((LensDOF.info()[k] or -1) - v) > 1e-3 then bad[#bad + 1] = k end
+end
+ok(#bad == 0, 'set de todos los ajustes numericos y su valor en info() ' .. table.concat(bad, ' '))
+ok(LensDOF.set('strength', 1, 0.5) == true and LensDOF.info().transitioning == true, 'strength con transicion')
 local m2 = require('lensdof')
 ok(m2 == LensDOF, 'segundo require: misma tabla')
 print('fin ' .. fallos .. ' fallos')

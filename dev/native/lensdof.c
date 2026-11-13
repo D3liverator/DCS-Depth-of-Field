@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.6.0"
+#define LENSDOF_VERSION "0.7.0"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -67,6 +67,10 @@ typedef struct {
 	int enabled, debug, transpose, samples, focus_mode, focus_external;
 	float fnumber, sensor_mm, strength, max_radius, focus_manual, focus_smooth, focus_max, focus_spread, focus_area;
 	float vignette, ca_lateral, flare, flare_threshold, breathing, breath_near, breath_far;	/* efectos de lente: multiplicadores del perfil */
+	int osd;					/* aviso en pantalla al cambiar de perfil, diafragma... */
+	float transition;			/* s: transicion por defecto (la usa Camera6DOF al tomar foco, apertura o perfil) */
+	float bokeh_lights;			/* realce de las luces pequenas en lo desenfocado */
+	float focus_hold, focus_switch;	/* autofoco estable: s que se mantiene un modelo perdido / que otro tiene que ganar */
 } Config;
 static Config g_cfg;
 static char g_profWant[64] = "Moderno";
@@ -115,6 +119,7 @@ static void cfgDefaults(Config *c) {
 	c->vignette = 1; c->ca_lateral = 1; c->flare = 1; c->flare_threshold = 16; c->breathing = 1; c->breath_near = 20; c->breath_far = 3000;
 	c->fnumber = 0.0f; c->sensor_mm = 36.0f; c->strength = 1.0f; c->max_radius = 5.0f;
 	c->focus_manual = 0.0f; c->focus_smooth = 0.3f; c->focus_max = 20000.0f; c->focus_spread = 0.01f;
+	c->osd = 1; c->transition = 2.0f; c->bokeh_lights = 1.0f; c->focus_hold = 0.6f; c->focus_switch = 0.4f;
 }
 
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
@@ -124,6 +129,9 @@ static void cfgClampFx(Config *c) {
 	c->flare = clampf(c->flare, 0.0f, 5.0f); c->flare_threshold = clampf(c->flare_threshold, 0.1f, 1000.0f);
 	c->breathing = clampf(c->breathing, -5.0f, 5.0f); c->breath_near = clampf(c->breath_near, 0.5f, 10000.0f);
 	c->breath_far = clampf(c->breath_far, c->breath_near * 1.1f, 100000.0f);
+	c->transition = clampf(c->transition, 0.0f, 30.0f); c->bokeh_lights = clampf(c->bokeh_lights, 0.0f, 5.0f);
+	c->focus_hold = clampf(c->focus_hold, 0.0f, 10.0f); c->focus_switch = clampf(c->focus_switch, 0.0f, 10.0f);
+	c->osd = c->osd != 0;
 }
 
 static void cfgLoad(void) {
@@ -166,6 +174,11 @@ static void cfgLoad(void) {
 		else if (!strcmp(key, "breathing")) c.breathing = v;
 		else if (!strcmp(key, "breath_near")) c.breath_near = v;
 		else if (!strcmp(key, "breath_far")) c.breath_far = v;
+		else if (!strcmp(key, "osd")) c.osd = v != 0;
+		else if (!strcmp(key, "transition")) c.transition = v;
+		else if (!strcmp(key, "bokeh_lights")) c.bokeh_lights = v;
+		else if (!strcmp(key, "focus_hold")) c.focus_hold = v;
+		else if (!strcmp(key, "focus_switch")) c.focus_switch = v;
 		else slog("ajustes: clave desconocida '%s'", key);
 	}
 	fclose(f);
@@ -187,6 +200,8 @@ static void cfgLoad(void) {
 	slog("ajustes: enabled=%d f/%.1f sensor=%.0fmm fuerza=%.2f radio=%.2f%% muestras=%d enfoque=%s%.0f modo=%d zona=%.2f suavizado=%.2fs debug=%d transpose=%d",
 	     c.enabled, c.fnumber, c.sensor_mm, c.strength, c.max_radius, c.samples, c.focus_manual > 0 ? "fijo " : "auto max ",
 	     c.focus_manual > 0 ? c.focus_manual : c.focus_max, c.focus_mode, c.focus_area, c.focus_smooth, c.debug, c.transpose);
+	slog("ajustes: aviso=%d transicion=%.1fs luces=%.2f autofoco: mantener %.1fs, cambiar %.1fs",
+	     c.osd, c.transition, c.bokeh_lights, c.focus_hold, c.focus_switch);
 }
 
 static void profClamp(Profile *p) {
@@ -255,16 +270,77 @@ static void profLoad(void) {
 	slog("perfiles: %d leidos, perfil '%s'", g_nprof, g_prof[g_curProf].name);
 }
 
-/* numero f efectivo: el de los ajustes, nunca mas abierto que la lente (0 = plena apertura) */
-static float fEff(void) {
-	const Profile *p = &g_prof[g_curProf];
+/* ------------------------------------------------------------------------- */
+/* Transiciones: ajustes que cambian poco a poco y mezcla de perfiles            */
+/* ------------------------------------------------------------------------- */
+static double secsNow(void) {
+	static LARGE_INTEGER f; LARGE_INTEGER t;
+	if (!f.QuadPart) QueryPerformanceFrequency(&f);
+	QueryPerformanceCounter(&t);
+	return (double)t.QuadPart / (double)f.QuadPart;
+}
+static float ease(float t) { t = clampf(t, 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
+
+typedef struct { float *dst; float from, to, fin; double t0, dur; int lg; } Anim;
+#define NANIM 16
+static Anim g_anim[NANIM];
+static int g_profFrom = -1;			/* perfil del que viene la mezcla (-1 = ninguna) */
+static double g_blendT0, g_blendDur;
+
+/* lleva *dst de from a to en secs (lg: en escala logaritmica); al terminar deja fin. secs <= 0: al momento */
+static void animStart(float *dst, float from, float to, float fin, float secs, int lg) {
+	for (int i = 0; i < NANIM; ++i) if (g_anim[i].dst == dst) g_anim[i].dst = NULL;
+	if (!(secs > 0.01f) || from == to) { *dst = fin; return; }
+	for (int i = 0; i < NANIM; ++i) if (!g_anim[i].dst) {
+		Anim *a = &g_anim[i];
+		a->dst = dst; a->from = from; a->to = to; a->fin = fin; a->t0 = secsNow(); a->dur = secs; a->lg = lg && from > 0 && to > 0;
+		*dst = from;
+		return;
+	}
+	*dst = fin;
+}
+
+static void animTick(void) {
+	double now = secsNow();
+	for (int i = 0; i < NANIM; ++i) {
+		Anim *a = &g_anim[i];
+		if (!a->dst) continue;
+		float t = (float)((now - a->t0) / a->dur);
+		if (t >= 1.0f) { *a->dst = a->fin; a->dst = NULL; continue; }
+		float e = ease(t);
+		*a->dst = a->lg ? expf(logf(a->from) + (logf(a->to) - logf(a->from)) * e) : a->from + (a->to - a->from) * e;
+	}
+	if (g_profFrom >= 0 && now - g_blendT0 >= g_blendDur) g_profFrom = -1;
+}
+
+static int animActive(void) {
+	for (int i = 0; i < NANIM; ++i) if (g_anim[i].dst) return 1;
+	return g_profFrom >= 0;
+}
+
+/* avance de la mezcla de perfiles (0 = el anterior, 1 = el actual) */
+static float blendT(void) {
+	if (g_profFrom < 0 || g_profFrom >= g_nprof) return 1.0f;
+	return ease((float)((secsNow() - g_blendT0) / (g_blendDur > 1e-3 ? g_blendDur : 1e-3)));
+}
+
+/* numero f de una lente: el de los ajustes, nunca mas abierto que ella (0 = plena apertura) */
+static float fEffOf(const Profile *p) {
 	return g_cfg.fnumber < p->fopen ? p->fopen : g_cfg.fnumber;
 }
 
-/* parametros del perfil para el shader (cbuffer b1, 12 floats), segun lo cerrado que este el diafragma */
-static void profParams(float *Q) {
-	const Profile *p = &g_prof[g_curProf];
-	float st = log2f(fEff() / p->fopen); if (st < 0) st = 0;	/* pasos cerrados */
+/* numero f efectivo (durante la mezcla de perfiles, entre los de las dos lentes) */
+static float fEff(void) {
+	float fb = fEffOf(&g_prof[g_curProf]);
+	float t = blendT();
+	if (t >= 1.0f) return fb;
+	float fa = fEffOf(&g_prof[g_profFrom]);
+	return expf(logf(fa) + (logf(fb) - logf(fa)) * t);
+}
+
+/* parametros de una lente para el shader (cbuffer b0, floats 20-31), segun lo cerrado que este su diafragma */
+static void profParamsOf(const Profile *p, float *Q) {
+	float st = log2f(fEffOf(p) / p->fopen); if (st < 0) st = 0;	/* pasos cerrados */
 	float sat1 = clampf(1.0f - st, 0.0f, 1.0f);
 	Q[0] = p->blades;
 	Q[1] = p->rotation * 0.01745329f;
@@ -281,6 +357,20 @@ static void profParams(float *Q) {
 	Q[11] = 0.0f;
 }
 
+/* durante la mezcla: todo pasa poco a poco de una lente a la otra; las laminas cambian a mitad de camino, cuando el
+   diafragma es un circulo (la redondez sube a 1 en el centro de la transicion), asi el cambio no se ve */
+static void profParams(float *Q) {
+	profParamsOf(&g_prof[g_curProf], Q);
+	float t = blendT();
+	if (t >= 1.0f) return;
+	float A[12]; profParamsOf(&g_prof[g_profFrom], A);
+	for (int i = 1; i < 12; ++i) Q[i] = A[i] + (Q[i] - A[i]) * t;
+	if (t < 0.5f) { Q[0] = A[0]; }
+	Q[1] = t < 0.5f ? A[1] : g_prof[g_curProf].rotation * 0.01745329f;
+	float bump = sinf(3.14159265f * t);
+	if (Q[2] < bump) Q[2] = bump;
+}
+
 /* un paso entero de diafragma: dir < 0 abre (f menor), dir > 0 cierra (f mayor) */
 static void apertureStep(int dir) {
 	static const float stops[] = { 0.95f, 1.0f, 1.2f, 1.4f, 1.8f, 2.0f, 2.8f, 4.0f, 5.6f, 8.0f, 11.0f, 16.0f, 22.0f, 32.0f };
@@ -288,13 +378,12 @@ static void apertureStep(int dir) {
 	float f = fEff(), fo = g_prof[g_curProf].fopen, nf;
 	if (dir < 0) { nf = fo; for (int i = n - 1; i >= 0; --i) if (stops[i] < f * 0.97f) { nf = stops[i]; break; } if (nf < fo) nf = fo; }
 	else { nf = stops[n - 1]; for (int i = 0; i < n; ++i) if (stops[i] > f * 1.03f) { nf = stops[i]; break; } }
-	g_cfg.fnumber = nf;
+	animStart(&g_cfg.fnumber, nf, nf, nf, 0.0f, 0);
 }
 
 /* efectos de lente para el shader (cbuffer b0, floats 32-47): perfil x multiplicadores de LensDOF.cfg */
-static void fxParams(float *Q) {
-	const Profile *p = &g_prof[g_curProf];
-	float st = log2f(fEff() / p->fopen); if (st < 0) st = 0;
+static void fxParamsOf(const Profile *p, float *Q) {
+	float st = log2f(fEffOf(p) / p->fopen); if (st < 0) st = 0;
 	memset(Q, 0, 16 * sizeof(float));
 	Q[0] = clampf(p->vignette * clampf(1.0f - st / 3.0f, 0.0f, 1.0f) * g_cfg.vignette, 0.0f, 1.0f);	/* el vineteo optico baja al cerrar */
 	Q[1] = p->ca_lat * g_cfg.ca_lateral;
@@ -306,6 +395,53 @@ static void fxParams(float *Q) {
 	Q[7] = g_cfg.breath_near;
 	Q[8] = g_cfg.breath_far;
 	Q[9] = 1.0f;	/* separacion de la raya (primera pasada) */
+}
+
+static void fxParams(float *Q) {
+	fxParamsOf(&g_prof[g_curProf], Q);
+	float t = blendT();
+	if (t >= 1.0f) return;
+	float A[16]; fxParamsOf(&g_prof[g_profFrom], A);
+	for (int i = 0; i < 9; ++i) Q[i] = A[i] + (Q[i] - A[i]) * t;
+}
+
+/* cambia de perfil; con secs > 0, mezclando el anterior con el nuevo */
+static void profileTo(int i, float secs) {
+	if (i < 0 || i >= g_nprof || i == g_curProf) return;
+	if (secs > 0.01f) { g_profFrom = g_curProf; g_blendT0 = secsNow(); g_blendDur = secs; } else g_profFrom = -1;
+	g_curProf = i;
+}
+
+/* ----- aviso en pantalla (lo dibuja PS_Composite; solo ASCII imprimible, 64 caracteres) ----- */
+static char g_osdText[65];
+static double g_osdT0, g_osdDur;
+static void osdText(const char *t, float secs) {
+	EnterCriticalSection(&g_cs);
+	int n = 0;
+	for (const unsigned char *q = (const unsigned char *)t; *q && n < 64; ++q) {
+		if (*q >= 0x80) {			/* UTF-8: vocales con acento y enie a su letra sin acento; lo demas, '?' */
+			if (*q == 0xC3 && q[1]) {
+				static const char *from = "\xa1\xa9\xad\xb3\xba\xbc\xb1\x81\x89\x8d\x93\x9a\x9c\x91", *to = "aeiouunAEIOUUN";
+				const char *f = strchr(from, (char)q[1]);
+				g_osdText[n++] = f ? to[f - from] : '?';
+				++q;
+			} else if (*q >= 0xC0) g_osdText[n++] = '?';
+			continue;
+		}
+		g_osdText[n++] = (*q >= 32 && *q <= 126) ? (char)*q : ' ';
+	}
+	g_osdText[n] = 0;
+	g_osdT0 = secsNow(); g_osdDur = secs > 0.2f ? secs : 0.2f;
+	LeaveCriticalSection(&g_cs);
+}
+static void osdShow(const char *fmt, ...) {
+	if (!g_cfg.osd) return;
+	char b[128]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof(b), fmt, ap); va_end(ap);
+	osdText(b, 2.5f);
+}
+/* avisos de la lente (teclas y API): perfil y numero f */
+static void osdLens(void) {
+	osdShow("%s  f/%.1f", g_prof[g_curProf].name, (double)fEff());
 }
 
 static void logLens(const char *why) {
@@ -543,20 +679,20 @@ static int buildSized(UINT w, UINT h, DXGI_FORMAT hdrFmt) {
 static int buildFixed(void) {
 	if (g_params) return 1;
 	D3D11_BUFFER_DESC bd; memset(&bd, 0, sizeof(bd));
-	bd.ByteWidth = 192; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	bd.ByteWidth = 272; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_params))) return 0;
-	float zero[20] = {0};
+	float zero[32] = {0};
 	memset(&bd, 0, sizeof(bd));
-	bd.ByteWidth = 80; bd.Usage = D3D11_USAGE_DEFAULT;
+	bd.ByteWidth = 128; bd.Usage = D3D11_USAGE_DEFAULT;
 	bd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-	/* bufer tipado R32_FLOAT (12 valores): leer un UAV tipado en D3D11 solo esta garantizado con formatos de 32 bits de un canal */
+	/* bufer tipado R32_FLOAT (32 valores): leer un UAV tipado en D3D11 solo esta garantizado con formatos de 32 bits de un canal */
 	D3D11_SUBRESOURCE_DATA sd = { zero, 0, 0 };
 	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, &sd, &g_state))) return 0;
 	D3D11_SHADER_RESOURCE_VIEW_DESC svd; memset(&svd, 0, sizeof(svd));
-	svd.Format = DXGI_FORMAT_R32_FLOAT; svd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; svd.Buffer.FirstElement = 0; svd.Buffer.NumElements = 20;
+	svd.Format = DXGI_FORMAT_R32_FLOAT; svd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; svd.Buffer.FirstElement = 0; svd.Buffer.NumElements = 32;
 	if (FAILED(ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_state, &svd, &g_stateSrv))) return 0;
 	D3D11_UNORDERED_ACCESS_VIEW_DESC uvd; memset(&uvd, 0, sizeof(uvd));
-	uvd.Format = DXGI_FORMAT_R32_FLOAT; uvd.ViewDimension = D3D11_UAV_DIMENSION_BUFFER; uvd.Buffer.FirstElement = 0; uvd.Buffer.NumElements = 20;
+	uvd.Format = DXGI_FORMAT_R32_FLOAT; uvd.ViewDimension = D3D11_UAV_DIMENSION_BUFFER; uvd.Buffer.FirstElement = 0; uvd.Buffer.NumElements = 32;
 	if (FAILED(ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_state, &uvd, &g_stateUav))) return 0;
 	D3D11_SAMPLER_DESC sm; memset(&sm, 0, sizeof(sm));
 	sm.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_MIRROR;
@@ -579,7 +715,7 @@ static int buildFixed(void) {
 		ID3D11Device_CreateQuery(g_dev, &q, &g_qEnd[i]);
 	}
 	memset(&bd, 0, sizeof(bd));
-	bd.ByteWidth = 80; bd.Usage = D3D11_USAGE_STAGING; bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	bd.ByteWidth = 128; bd.Usage = D3D11_USAGE_STAGING; bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_stateRead))) g_stateRead = NULL;
 	return 1;
 }
@@ -780,7 +916,7 @@ static void stateRestore(ID3D11DeviceContext *c, StateBlock *b) {
 
 /* lectura (sin esperar) del estado de la GPU para el registro */
 static int g_readPending;
-static float g_lastState[20];
+static float g_lastState[32];
 static int g_haveState;
 static ULONGLONG g_lastRunTick;	/* ultima vez que se aplico el efecto */
 
@@ -825,14 +961,30 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	float dt = g_lastRun.QuadPart ? (float)((double)(now.QuadPart - g_lastRun.QuadPart) / (double)g_qpf.QuadPart) : 0.0f;
 	if (dt > 0.5f) dt = 0.5f;
 	g_lastRun = now;
-	float P[48] = {
+	EnterCriticalSection(&g_cs);
+	animTick();
+	float P[68] = {
 		(float)hd.Width, (float)hd.Height, (float)((hd.Width + 1) / 2), (float)((hd.Height + 1) / 2),
 		fEff(), g_cfg.sensor_mm, g_cfg.strength, g_cfg.max_radius * 0.01f,
 		g_cfg.focus_manual, g_cfg.focus_smooth, dt, (float)g_cfg.debug,
 		(float)g_cfg.samples, g_cfg.focus_max, g_cfg.focus_spread, (float)g_cfg.focus_mode,
-		g_cfg.focus_area, extFocusNow(), 0.0f, 0.0f };
+		g_cfg.focus_area, extFocusNow(), g_cfg.focus_hold, g_cfg.focus_switch };
 	profParams(P + 20);
+	P[31] = g_cfg.bokeh_lights;
 	fxParams(P + 32);
+	{	/* aviso en pantalla: entra en 0,15 s y se va en los ultimos 0,4 s */
+		double age = secsNow() - g_osdT0;
+		size_t n = strlen(g_osdText);
+		if (g_cfg.osd && n && age >= 0 && age < g_osdDur) {
+			float a = (float)(age / 0.15); if (a > 1) a = 1;
+			float b = (float)((g_osdDur - age) / 0.4); if (b < a) a = b;
+			P[48] = a; P[49] = (float)n;
+			P[50] = (float)(int)(hd.Height / 540.0f + 0.5f); if (P[50] < 1) P[50] = 1;
+			char t[64]; memset(t, 0, sizeof(t)); memcpy(t, g_osdText, n);
+			memcpy(P + 52, t, 64);
+		}
+	}
+	LeaveCriticalSection(&g_cs);
 
 	/* medicion del coste en la GPU */
 	int qi = g_qNext; int useQ = g_qDis[qi] && g_qBeg[qi] && g_qEnd[qi] && !g_qUsed[qi];
@@ -1150,7 +1302,8 @@ static void onPresent(IDXGISwapChain *sc) {
 
 	if (keyEdge(0, VK_F10)) {
 		slog("Ctrl+Mayus+F10: recargar ajustes y shaders");
-		cfgLoad(); profLoad(); logLens("lente"); releaseShaders(); g_shBroken = 0; g_broken = 0;
+		EnterCriticalSection(&g_cs); cfgLoad(); profLoad(); memset(g_anim, 0, sizeof(g_anim)); g_profFrom = -1; logLens("lente"); LeaveCriticalSection(&g_cs);
+		releaseShaders(); g_shBroken = 0; g_broken = 0;
 	}
 	if (keyEdge(1, VK_F11)) {
 		static const char *names[5] = { "normal", "mapa de desenfoque", "solo copia de la imagen", "solo calculo (sin escribir)", "solo deteccion" };
@@ -1158,11 +1311,13 @@ static void onPresent(IDXGISwapChain *sc) {
 		slog("Ctrl+Mayus+F11: depuracion %d (%s)", g_cfg.debug, names[g_cfg.debug]);
 	}
 	if (keyEdge(3, VK_F9)) {
-		g_curProf = (g_curProf + 1) % g_nprof;
-		logLens("Ctrl+Mayus+F9");
+		EnterCriticalSection(&g_cs);
+		profileTo((g_curProf + 1) % g_nprof, 0.0f);
+		logLens("Ctrl+Mayus+F9"); osdLens();
+		LeaveCriticalSection(&g_cs);
 	}
-	if (keyEdge(4, VK_F7)) { apertureStep(-1); logLens("Ctrl+Mayus+F7"); }
-	if (keyEdge(5, VK_F8)) { apertureStep(1); logLens("Ctrl+Mayus+F8"); }
+	if (keyEdge(4, VK_F7)) { EnterCriticalSection(&g_cs); apertureStep(-1); logLens("Ctrl+Mayus+F7"); osdLens(); LeaveCriticalSection(&g_cs); }
+	if (keyEdge(5, VK_F8)) { EnterCriticalSection(&g_cs); apertureStep(1); logLens("Ctrl+Mayus+F8"); osdLens(); LeaveCriticalSection(&g_cs); }
 	if (keyEdge(2, VK_F12)) { g_cfg.enabled = !g_cfg.enabled; slog("Ctrl+Mayus+F12: efecto %s", g_cfg.enabled ? "encendido" : "apagado"); }
 
 	ULONGLONG now = GetTickCount64();
@@ -1304,37 +1459,84 @@ static int l_focus(lua_State *L) {
 	return 0;
 }
 
-/* LensDOF.set(nombre, valor): cambia un ajuste en vivo. Devuelve true si lo conoce. */
-static int l_set(lua_State *L) {
-	const char *k = argStr(L, 1);
-	double v = LA.type(L, 2) == LUA_TBOOLEAN ? (LA.toboolean(L, 2) ? 1.0 : 0.0) : LA.tonumber(L, 2);
-	int known = 1;
-	if (!k) { LA.pushboolean(L, 0); return 1; }
-	EnterCriticalSection(&g_cs);
+static int profFind(const char *a) {
+	if (!a) return -1;
+	if (!strcmp(a, "+1") || !strcmp(a, "next")) return (g_curProf + 1) % g_nprof;
+	if (!strcmp(a, "-1") || !strcmp(a, "prev")) return (g_curProf + g_nprof - 1) % g_nprof;
+	for (int i = 0; i < g_nprof; ++i) if (!_stricmp(g_prof[i].name, a)) return i;
+	return -1;
+}
+
+/* un ajuste en vivo; los numeros reales pueden cambiar poco a poco (secs > 0). Devuelve 0 si no lo conoce. Con g_cs. */
+static int setKey(const char *k, double v, float secs) {
 	Config *c = &g_cfg;
+	float f = (float)v;
 	if (!strcmp(k, "enabled")) c->enabled = v != 0;
 	else if (!strcmp(k, "debug")) c->debug = v < 0 ? 0 : v > 4 ? 4 : (int)v;
-	else if (!strcmp(k, "fnumber")) c->fnumber = clampf((float)v, 0.0f, 64.0f);
-	else if (!strcmp(k, "strength")) c->strength = clampf((float)v, 0.0f, 20.0f);
-	else if (!strcmp(k, "max_radius")) c->max_radius = clampf((float)v, 0.1f, 10.0f);
+	else if (!strcmp(k, "transpose")) c->transpose = v != 0;
+	else if (!strcmp(k, "fnumber")) {
+		float t = clampf(f, 0.0f, 64.0f), fo = g_prof[g_curProf].fopen;
+		animStart(&c->fnumber, fEff(), t < fo ? fo : t, t, secs, 1);
+	}
+	else if (!strcmp(k, "sensor_mm")) animStart(&c->sensor_mm, c->sensor_mm, clampf(f, 4.0f, 100.0f), clampf(f, 4.0f, 100.0f), secs, 0);
+	else if (!strcmp(k, "strength")) animStart(&c->strength, c->strength, clampf(f, 0.0f, 20.0f), clampf(f, 0.0f, 20.0f), secs, 0);
+	else if (!strcmp(k, "max_radius")) animStart(&c->max_radius, c->max_radius, clampf(f, 0.1f, 10.0f), clampf(f, 0.1f, 10.0f), secs, 0);
 	else if (!strcmp(k, "samples")) c->samples = v < 8 ? 8 : v > 256 ? 256 : (int)v;
 	else if (!strcmp(k, "focus_mode")) c->focus_mode = v < 0 ? 0 : v > 2 ? 2 : (int)v;
-	else if (!strcmp(k, "focus_area")) c->focus_area = clampf((float)v, 0.05f, 1.0f);
-	else if (!strcmp(k, "focus_manual")) c->focus_manual = clampf((float)v, 0.0f, 100000.0f);
-	else if (!strcmp(k, "focus_smooth")) c->focus_smooth = clampf((float)v, 0.0f, 10.0f);
+	else if (!strcmp(k, "focus_area")) c->focus_area = clampf(f, 0.05f, 1.0f);
+	else if (!strcmp(k, "focus_manual")) c->focus_manual = clampf(f, 0.0f, 100000.0f);
+	else if (!strcmp(k, "focus_smooth")) c->focus_smooth = clampf(f, 0.0f, 10.0f);
+	else if (!strcmp(k, "focus_max")) c->focus_max = clampf(f, 10.0f, 100000.0f);
+	else if (!strcmp(k, "focus_spread")) c->focus_spread = clampf(f, 0.0f, 0.2f);
 	else if (!strcmp(k, "focus_external")) c->focus_external = v != 0;
-	else if (!strcmp(k, "vignette")) c->vignette = (float)v;
-	else if (!strcmp(k, "ca_lateral")) c->ca_lateral = (float)v;
-	else if (!strcmp(k, "flare")) c->flare = (float)v;
-	else if (!strcmp(k, "flare_threshold")) c->flare_threshold = (float)v;
-	else if (!strcmp(k, "breathing")) c->breathing = (float)v;
-	else if (!strcmp(k, "breath_near")) c->breath_near = (float)v;
-	else if (!strcmp(k, "breath_far")) c->breath_far = (float)v;
-	else known = 0;
+	else if (!strcmp(k, "focus_hold")) c->focus_hold = clampf(f, 0.0f, 10.0f);
+	else if (!strcmp(k, "focus_switch")) c->focus_switch = clampf(f, 0.0f, 10.0f);
+	else if (!strcmp(k, "vignette")) animStart(&c->vignette, c->vignette, clampf(f, 0.0f, 3.0f), clampf(f, 0.0f, 3.0f), secs, 0);
+	else if (!strcmp(k, "ca_lateral")) animStart(&c->ca_lateral, c->ca_lateral, clampf(f, 0.0f, 5.0f), clampf(f, 0.0f, 5.0f), secs, 0);
+	else if (!strcmp(k, "flare")) animStart(&c->flare, c->flare, clampf(f, 0.0f, 5.0f), clampf(f, 0.0f, 5.0f), secs, 0);
+	else if (!strcmp(k, "flare_threshold")) c->flare_threshold = f;
+	else if (!strcmp(k, "breathing")) animStart(&c->breathing, c->breathing, clampf(f, -5.0f, 5.0f), clampf(f, -5.0f, 5.0f), secs, 0);
+	else if (!strcmp(k, "breath_near")) c->breath_near = f;
+	else if (!strcmp(k, "breath_far")) c->breath_far = f;
+	else if (!strcmp(k, "bokeh_lights")) animStart(&c->bokeh_lights, c->bokeh_lights, clampf(f, 0.0f, 5.0f), clampf(f, 0.0f, 5.0f), secs, 0);
+	else if (!strcmp(k, "osd")) c->osd = v != 0;
+	else if (!strcmp(k, "transition")) c->transition = clampf(f, 0.0f, 30.0f);
+	else return 0;
 	cfgClampFx(c);
+	return 1;
+}
+
+/* LensDOF.set(nombre, valor [, segundos]): cambia un ajuste en vivo (con segundos, los numeros cambian poco a poco).
+   "profile" admite el nombre del perfil. Devuelve true si conoce el ajuste. */
+static int l_set(lua_State *L) {
+	const char *k = argStr(L, 1);
+	if (!k) { LA.pushboolean(L, 0); return 1; }
+	float secs = LA.type(L, 3) == LUA_TNUMBER ? (float)LA.tonumber(L, 3) : 0.0f;
+	int known;
+	double v = 0;
+	EnterCriticalSection(&g_cs);
+	if (!strcmp(k, "profile")) {
+		int i = profFind(argStr(L, 2));
+		if (i < 0 && LA.type(L, 2) == LUA_TNUMBER) i = (int)LA.tonumber(L, 2) - 1;
+		known = i >= 0 && i < g_nprof;
+		if (known) { profileTo(i, secs); logLens("Lua"); }
+	} else {
+		v = LA.type(L, 2) == LUA_TBOOLEAN ? (LA.toboolean(L, 2) ? 1.0 : 0.0) : LA.tonumber(L, 2);
+		known = setKey(k, v, secs);
+	}
 	LeaveCriticalSection(&g_cs);
-	if (known) slog("Lua: %s = %g", k, v); else slog("Lua: ajuste desconocido '%s'", k);
+	if (known) slog("Lua: %s = %g%s", k, v, secs > 0.01f ? " (con transicion)" : ""); else slog("Lua: ajuste desconocido '%s'", k);
 	LA.pushboolean(L, known);
+	return 1;
+}
+
+/* LensDOF.osd(texto [, segundos]): aviso en pantalla (si osd = 1). Devuelve true si se muestra. */
+static int l_osd(lua_State *L) {
+	const char *t = argStr(L, 1);
+	float secs = LA.type(L, 2) == LUA_TNUMBER ? (float)LA.tonumber(L, 2) : 2.5f;
+	if (!t || !g_cfg.osd) { LA.pushboolean(L, 0); return 1; }
+	osdText(t, secs);
+	LA.pushboolean(L, 1);
 	return 1;
 }
 
@@ -1343,18 +1545,14 @@ static int l_profile(lua_State *L) {
 	char name[48];
 	EnterCriticalSection(&g_cs);
 	int t = LA.type(L, 1);
-	int changed = 0;
-	if (t == LUA_TNUMBER) {
-		int i = (int)LA.tonumber(L, 1) - 1;
-		if (i >= 0 && i < g_nprof) { g_curProf = i; changed = 1; }
-	} else if (t == LUA_TSTRING) {
-		const char *a = LA.tolstring(L, 1, NULL);
-		if (!strcmp(a, "+1") || !strcmp(a, "next")) { g_curProf = (g_curProf + 1) % g_nprof; changed = 1; }
-		else if (!strcmp(a, "-1") || !strcmp(a, "prev")) { g_curProf = (g_curProf + g_nprof - 1) % g_nprof; changed = 1; }
-		else for (int i = 0; i < g_nprof; ++i) if (!_stricmp(g_prof[i].name, a)) { g_curProf = i; changed = 1; }
-	}
+	float secs = LA.type(L, 2) == LUA_TNUMBER ? (float)LA.tonumber(L, 2) : 0.0f;
+	int i = -1;
+	if (t == LUA_TNUMBER) i = (int)LA.tonumber(L, 1) - 1;
+	else if (t == LUA_TSTRING) i = profFind(LA.tolstring(L, 1, NULL));
+	int changed = i >= 0 && i < g_nprof && i != g_curProf;
+	if (changed) profileTo(i, secs);
 	snprintf(name, sizeof(name), "%s", g_prof[g_curProf].name);
-	if (changed) logLens("Lua");
+	if (changed) { logLens("Lua"); osdLens(); }
 	LeaveCriticalSection(&g_cs);
 	LA.pushstring(L, name);
 	return 1;
@@ -1376,7 +1574,7 @@ static int l_profiles(lua_State *L) {
 static int l_aperture(lua_State *L) {
 	double d = LA.tonumber(L, 1);
 	EnterCriticalSection(&g_cs);
-	if (d != 0) { apertureStep(d > 0 ? 1 : -1); logLens("Lua"); }
+	if (d != 0) { apertureStep(d > 0 ? 1 : -1); logLens("Lua"); osdLens(); }
 	float f = fEff();
 	LeaveCriticalSection(&g_cs);
 	LA.pushnumber(L, f);
@@ -1387,10 +1585,12 @@ static int l_aperture(lua_State *L) {
 static int l_info(lua_State *L) {
 	static const char *orig[4] = { "centro", "modelo", "externo", "fijo" };
 	EnterCriticalSection(&g_cs);
+	animTick();
+	int anim = animActive();
 	Config c = g_cfg;
 	char prof[48]; snprintf(prof, sizeof(prof), "%s", g_prof[g_curProf].name);
 	float f = fEff(), fo = g_prof[g_curProf].fopen, ext = extFocusNow();
-	float st[20]; memcpy(st, g_lastState, sizeof(st));
+	float st[32]; memcpy(st, g_lastState, sizeof(st));
 	int have = g_haveState, pi = g_curProf + 1, pn = g_nprof;
 	LeaveCriticalSection(&g_cs);
 	int o = (int)(st[10] + 0.5f); if (o < 0 || o > 3) o = 0;
@@ -1403,6 +1603,12 @@ static int l_info(lua_State *L) {
 	tnum(L, "fnumber", f); tnum(L, "fopen", fo);
 	tnum(L, "focus_mode", c.focus_mode);
 	tbool(L, "focus_external", c.focus_external);
+	tnum(L, "strength", c.strength); tnum(L, "max_radius", c.max_radius); tnum(L, "samples", c.samples);
+	tnum(L, "sensor_mm", c.sensor_mm); tnum(L, "focus_area", c.focus_area); tnum(L, "focus_manual", c.focus_manual);
+	tnum(L, "focus_smooth", c.focus_smooth); tnum(L, "focus_hold", c.focus_hold); tnum(L, "focus_switch", c.focus_switch);
+	tnum(L, "vignette", c.vignette); tnum(L, "ca_lateral", c.ca_lateral); tnum(L, "flare", c.flare);
+	tnum(L, "breathing", c.breathing); tnum(L, "bokeh_lights", c.bokeh_lights);
+	tbool(L, "osd", c.osd); tnum(L, "transition", c.transition); tbool(L, "transitioning", anim);
 	tnum(L, "external", ext);
 	if (have) {
 		tnum(L, "focus", st[0]); tnum(L, "target", st[1]); tstr(L, "source", orig[o]);
@@ -1421,6 +1627,7 @@ static int luaRegister(lua_State *L, HMODULE m) {
 	LA.pushcclosure(L, l_profiles, 0); LA.setfield(L, -2, "profiles");
 	LA.pushcclosure(L, l_aperture, 0); LA.setfield(L, -2, "aperture");
 	LA.pushcclosure(L, l_info, 0); LA.setfield(L, -2, "info");
+	LA.pushcclosure(L, l_osd, 0); LA.setfield(L, -2, "osd");
 	LA.pushstring(L, LENSDOF_VERSION); LA.setfield(L, -2, "version");
 	LA.pushvalue(L, -1); LA.setfield(L, LUA_GLOBALSINDEX, "LensDOF");	/* global LensDOF; la tabla queda para require */
 	slog("API de Lua: tabla global LensDOF");
@@ -1442,6 +1649,10 @@ __declspec(dllexport) int luaopen_lensdof(lua_State *L) {
 	cfgLoad();
 	profLoad();
 	logLens("lente");
+	{	/* solo pruebas (dev/wine): un aviso en pantalla desde el arranque */
+		char t[80];
+		if (GetEnvironmentVariableA("LENSDOF_PRUEBA_AVISO", t, sizeof(t)) > 0) osdText(t, 600.0f);
+	}
 	install();
 	return (L && luaRegister(L, lm)) ? 1 : 0;
 }

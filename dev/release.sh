@@ -43,6 +43,7 @@ mkdir -p dist/pkg
 cp -r "es/$N" "dist/pkg/$N"
 find "dist/pkg/$N" -name '.gitkeep' -delete
 python3 dev/configurador/construir.py --comprobar
+python3 dev/native/fuente.py --comprobar
 cp es/README.txt es/LEEME.md es/DCS-Depth-of-Field-Configurador.html dist/pkg/
 printf '%s' "$V" > dist/pkg/VERSION.txt
 (cd dist/pkg && zip -q -r -X "../$N.zip" README.txt VERSION.txt LEEME.md DCS-Depth-of-Field-Configurador.html "$N")
