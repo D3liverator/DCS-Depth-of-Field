@@ -8,3 +8,5 @@ es/**/*.lua -text
 es/README.txt -text
 # Binarios
 *.dll binary
+# Parches de otros repositorios: tal cual (llevan CRLF de esos archivos)
+*.patch -text

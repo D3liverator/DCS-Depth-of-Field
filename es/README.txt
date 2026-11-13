@@ -1,4 +1,4 @@
-DCS-Depth-of-Field v0.2.0 - Deliverator
+DCS-Depth-of-Field v0.3.0 - Deliverator
 
 Profundidad de campo de camara de verdad para DCS World, tambien en la vista libre (F11):
 enfoca solo al avion mas proximo al centro de la imagen y desenfoca el fondo y lo de delante
@@ -18,6 +18,9 @@ TECLAS
 - Ctrl+Mayus+F10  releer los ajustes (Scripts\LensDOF\LensDOF.cfg) sin reiniciar DCS
 - Ctrl+Mayus+F9   siguiente perfil de lente (Moderno, Helios 44-2, Jupiter-9, Trioplan...)
 - Ctrl+Mayus+F7/F8  abrir / cerrar el diafragma un paso
+
+Con Camera6DOF (desde su version con profundidad de campo) enfoca al avion que sigue la
+camara y se maneja desde Touch Portal.
 
 Registro en Logs\LensDOF.log. Para quitarlo del todo sin OvGME: crea un archivo
 Scripts\LensDOF\LensDOF.off.

@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.2.0
+# DCS-Depth-of-Field v0.3.0
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -41,6 +41,27 @@ Con `focus_mode = 1` (el del paquete) el mod busca, cada fotograma, los **modelo
 alrededor del centro de la imagen (`focus_area`) y enfoca al más próximo al centro; si no hay ninguno, enfoca lo que haya
 en el centro. Así el avión sigue enfocado aunque la cruz del centro caiga en el suelo, a su lado. El cambio de enfoque es
 suave (`focus_smooth`).
+
+### Con Camera6DOF
+
+Con una versión de Camera6DOF que lo incluya, el enfoque lo decide Camera6DOF cuando sabe a qué avión mira la cámara:
+
+- en la **vista de avión**, el avión seguido;
+- con el **seguimiento**, el avión del grupo más próximo al centro de la imagen.
+
+Camera6DOF manda cada fotograma la distancia exacta a ese avión. Así el enfoque no salta a otro avión que cruce el centro
+y acierta aunque el avión sea muy pequeño en la imagen. Sin avión, LensDOF vuelve solo a su enfoque automático. Para no
+usarlo, pon `focus_external = 0`.
+
+Camera6DOF también maneja LensDOF desde Touch Portal, con la acción *Profundidad de campo*:
+
+- encender o apagar;
+- cambiar de perfil;
+- abrir o cerrar el diafragma;
+- encender o apagar el enfoque al avión;
+- cambiar el modo de enfoque automático.
+
+Touch Portal recibe además el perfil, el número f, la distancia enfocada y de dónde sale el enfoque.
 
 ### Cuánto desenfoca
 
@@ -105,10 +126,24 @@ pulsar Ctrl+Mayús+F10.
 | `focus_mode` | 1 | 0 = centro; 1 = modelo más próximo al centro; 2 = modelo más cercano a la cámara |
 | `focus_area` | 0.6 | Alto de la zona donde se buscan modelos (fracción del alto de la imagen) |
 | `focus_manual` | 0 | Enfoque fijo en metros (0 = automático) |
+| `focus_external` | 1 | 1 = acepta el enfoque de otro mod (Camera6DOF); si deja de llegar, vuelve el automático |
 | `focus_smooth` | 0.3 | Segundos que tarda el enfoque en llegar a la nueva distancia |
 | `focus_max` | 20000 | Enfoque máximo en metros (al mirar al cielo) |
 | `focus_spread` | 0.01 | Separación de los 5 puntos del centro (fracción del alto de la imagen) |
 | `transpose` | 0 | 1 si la distancia de enfoque sale absurda (orden de las matrices de DCS) |
+
+## Para otros mods (API de Lua)
+
+La DLL deja la tabla global `LensDOF` en el entorno de los hooks de DCS (`Scripts\Hooks`):
+
+| Función | Qué hace |
+|---|---|
+| `LensDOF.focus(m)` | Enfoque en metros. Hay que repetirlo cada fotograma: caduca a los 0,5 s. `0` o `nil` = automático. |
+| `LensDOF.set(nombre, valor)` | Cambia un ajuste en vivo (`enabled`, `debug`, `fnumber`, `strength`, `max_radius`, `samples`, `focus_mode`, `focus_area`, `focus_manual`, `focus_smooth`, `focus_external`). |
+| `LensDOF.profile([x])` | Elige un perfil por nombre, por número, o con `'+1'` / `'-1'`. Devuelve el perfil en uso. |
+| `LensDOF.profiles()` | Lista de perfiles. |
+| `LensDOF.aperture(paso)` | `1` cierra un paso, `-1` abre uno. Devuelve el número f. |
+| `LensDOF.info()` | Estado: perfil, número f, distancia enfocada (`focus`), de dónde sale (`source`), FOV… |
 
 ## Registro y problemas
 

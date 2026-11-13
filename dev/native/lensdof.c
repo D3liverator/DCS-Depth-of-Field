@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.2.0"
+#define LENSDOF_VERSION "0.3.0"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -41,6 +41,7 @@
 static HMODULE g_self;
 static wchar_t g_dir[MAX_PATH], g_logs[MAX_PATH];
 static CRITICAL_SECTION g_logCs;
+static CRITICAL_SECTION g_cs;	/* ajustes, perfiles y estado: los usan el hilo de Lua y el de dibujo */
 static FILE *g_log;
 static volatile LONG g_started;
 
@@ -63,11 +64,17 @@ static void slog(const char *fmt, ...) {
 /* Ajustes (LensDOF.cfg)                                                       */
 /* ------------------------------------------------------------------------- */
 typedef struct {
-	int enabled, debug, transpose, samples, focus_mode;
+	int enabled, debug, transpose, samples, focus_mode, focus_external;
 	float fnumber, sensor_mm, strength, max_radius, focus_manual, focus_smooth, focus_max, focus_spread, focus_area;
 } Config;
 static Config g_cfg;
-static char g_profWant[64] = "Moderno";	/* perfil pedido en LensDOF.cfg (clave profile) */
+static char g_profWant[64] = "Moderno";
+static float g_extFocus;			/* enfoque externo (API de Lua: Camera6DOF), metros; 0 = ninguno */
+static ULONGLONG g_extT;			/* cuando llego (caduca a los EXT_TTL ms: si Camera6DOF deja de mandarlo, vuelve el automatico) */
+#define EXT_TTL 500
+static float extFocusNow(void) {
+	return (g_cfg.focus_external && g_extFocus > 0.0f && GetTickCount64() - g_extT < EXT_TTL) ? g_extFocus : 0.0f;
+}	/* perfil pedido en LensDOF.cfg (clave profile) */
 
 /* ------------------------------------------------------------------------- */
 /* Perfiles de lente (LensDOF_perfiles.cfg): caracter del bokeh                 */
@@ -98,7 +105,7 @@ static void profDefaults(Profile *p, const char *name) {
 }
 
 static void cfgDefaults(Config *c) {
-	c->enabled = 1; c->debug = 0; c->transpose = 0; c->samples = 64; c->focus_mode = 1; c->focus_area = 0.6f;
+	c->enabled = 1; c->debug = 0; c->transpose = 0; c->samples = 64; c->focus_mode = 1; c->focus_area = 0.6f; c->focus_external = 1;
 	c->fnumber = 4.0f; c->sensor_mm = 36.0f; c->strength = 1.0f; c->max_radius = 1.0f;
 	c->focus_manual = 0.0f; c->focus_smooth = 0.3f; c->focus_max = 20000.0f; c->focus_spread = 0.01f;
 }
@@ -137,6 +144,7 @@ static void cfgLoad(void) {
 		else if (!strcmp(key, "focus_spread")) c.focus_spread = v;
 		else if (!strcmp(key, "focus_mode")) c.focus_mode = (int)v;
 		else if (!strcmp(key, "focus_area")) c.focus_area = v;
+		else if (!strcmp(key, "focus_external")) c.focus_external = v != 0;
 		else slog("ajustes: clave desconocida '%s'", key);
 	}
 	fclose(f);
@@ -240,6 +248,16 @@ static void profParams(float *Q) {
 	Q[9] = p->highlight;
 	Q[10] = p->glow * clampf(1.0f - st / 1.5f, 0.0f, 1.0f);
 	Q[11] = 0.0f;
+}
+
+/* un paso entero de diafragma: dir < 0 abre (f menor), dir > 0 cierra (f mayor) */
+static void apertureStep(int dir) {
+	static const float stops[] = { 0.95f, 1.0f, 1.2f, 1.4f, 1.8f, 2.0f, 2.8f, 4.0f, 5.6f, 8.0f, 11.0f, 16.0f, 22.0f, 32.0f };
+	int n = (int)(sizeof(stops) / sizeof(stops[0]));
+	float f = fEff(), fo = g_prof[g_curProf].fopen, nf;
+	if (dir < 0) { nf = fo; for (int i = n - 1; i >= 0; --i) if (stops[i] < f * 0.97f) { nf = stops[i]; break; } if (nf < fo) nf = fo; }
+	else { nf = stops[n - 1]; for (int i = 0; i < n; ++i) if (stops[i] > f * 1.03f) { nf = stops[i]; break; } }
+	g_cfg.fnumber = nf;
 }
 
 static void logLens(const char *why) {
@@ -426,11 +444,15 @@ static int buildFixed(void) {
 	memset(&bd, 0, sizeof(bd));
 	bd.ByteWidth = 48; bd.Usage = D3D11_USAGE_DEFAULT;
 	bd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-	bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED; bd.StructureByteStride = 16;
+	/* bufer tipado R32_FLOAT (12 valores): leer un UAV tipado en D3D11 solo esta garantizado con formatos de 32 bits de un canal */
 	D3D11_SUBRESOURCE_DATA sd = { zero, 0, 0 };
 	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, &sd, &g_state))) return 0;
-	if (FAILED(ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_state, NULL, &g_stateSrv))) return 0;
-	if (FAILED(ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_state, NULL, &g_stateUav))) return 0;
+	D3D11_SHADER_RESOURCE_VIEW_DESC svd; memset(&svd, 0, sizeof(svd));
+	svd.Format = DXGI_FORMAT_R32_FLOAT; svd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; svd.Buffer.FirstElement = 0; svd.Buffer.NumElements = 12;
+	if (FAILED(ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_state, &svd, &g_stateSrv))) return 0;
+	D3D11_UNORDERED_ACCESS_VIEW_DESC uvd; memset(&uvd, 0, sizeof(uvd));
+	uvd.Format = DXGI_FORMAT_R32_FLOAT; uvd.ViewDimension = D3D11_UAV_DIMENSION_BUFFER; uvd.Buffer.FirstElement = 0; uvd.Buffer.NumElements = 12;
+	if (FAILED(ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_state, &uvd, &g_stateUav))) return 0;
 	D3D11_SAMPLER_DESC sm; memset(&sm, 0, sizeof(sm));
 	sm.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
 	sm.MaxLOD = D3D11_FLOAT32_MAX; sm.ComparisonFunc = D3D11_COMPARISON_NEVER;
@@ -653,6 +675,7 @@ static void stateRestore(ID3D11DeviceContext *c, StateBlock *b) {
 static int g_readPending;
 static float g_lastState[12];
 static int g_haveState;
+static ULONGLONG g_lastRunTick;	/* ultima vez que se aplico el efecto */
 
 static void readbackPoll(void) {
 	if (!g_readPending || !g_stateRead) return;
@@ -700,7 +723,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		fEff(), g_cfg.sensor_mm, g_cfg.strength, g_cfg.max_radius * 0.01f,
 		g_cfg.focus_manual, g_cfg.focus_smooth, dt, (float)g_cfg.debug,
 		(float)g_cfg.samples, g_cfg.focus_max, g_cfg.focus_spread, (float)g_cfg.focus_mode,
-		g_cfg.focus_area, 0.0f, 0.0f, 0.0f };
+		g_cfg.focus_area, extFocusNow(), 0.0f, 0.0f };
 	profParams(P + 20);
 
 	/* medicion del coste en la GPU */
@@ -799,7 +822,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	}
 
 	/* estado para el registro (cada 60 aplicaciones) */
-	if (g_stateRead && !g_readPending && (g_runs % 60) == 0) {
+	if (g_stateRead && !g_readPending && (g_runs % 10) == 0) {
 		ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)g_stateRead, (ID3D11Resource *)g_state);
 		g_readPending = 1;
 	}
@@ -811,6 +834,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		g_qUsed[qi] = 1; g_qNext = (qi + 1) % QN;
 	}
 	InterlockedIncrement(&g_runs);
+	g_lastRunTick = GetTickCount64();
 	SAFE_RELEASE(view);
 	SAFE_RELEASE(hdr);
 }
@@ -883,7 +907,9 @@ static volatile LONG g_inside;	/* nuestros propios dibujos no se vuelven a anali
 static void STDMETHODCALLTYPE h_Draw(ID3D11DeviceContext *c, UINT n, UINT s) {
 	if (c == g_imm && (n == 3 || n == 4) && s == 0 && !g_inside) {
 		g_inside = 1;
+		EnterCriticalSection(&g_cs);
 		maybeTonemap(c);
+		LeaveCriticalSection(&g_cs);
 		g_inside = 0;
 	}
 	o_Draw(c, n, s);
@@ -943,18 +969,8 @@ static void onPresent(IDXGISwapChain *sc) {
 		g_curProf = (g_curProf + 1) % g_nprof;
 		logLens("Ctrl+Mayus+F9");
 	}
-	if (keyEdge(4, VK_F7) || keyEdge(5, VK_F8)) {
-		/* pasos enteros de diafragma; F7 abre (f menor), F8 cierra (f mayor) */
-		static const float stops[] = { 0.95f, 1.0f, 1.2f, 1.4f, 1.8f, 2.0f, 2.8f, 4.0f, 5.6f, 8.0f, 11.0f, 16.0f, 22.0f, 32.0f };
-		int n = (int)(sizeof(stops) / sizeof(stops[0]));
-		float f = fEff(), fo = g_prof[g_curProf].fopen;
-		int open = g_keys[4];
-		float nf = f;
-		if (open) { nf = fo; for (int i = n - 1; i >= 0; --i) if (stops[i] < f * 0.97f) { nf = stops[i]; break; } if (nf < fo) nf = fo; }
-		else { nf = stops[n - 1]; for (int i = 0; i < n; ++i) if (stops[i] > f * 1.03f) { nf = stops[i]; break; } }
-		g_cfg.fnumber = nf;
-		logLens(open ? "Ctrl+Mayus+F7" : "Ctrl+Mayus+F8");
-	}
+	if (keyEdge(4, VK_F7)) { apertureStep(-1); logLens("Ctrl+Mayus+F7"); }
+	if (keyEdge(5, VK_F8)) { apertureStep(1); logLens("Ctrl+Mayus+F8"); }
 	if (keyEdge(2, VK_F12)) { g_cfg.enabled = !g_cfg.enabled; slog("Ctrl+Mayus+F12: efecto %s", g_cfg.enabled ? "encendido" : "apagado"); }
 
 	ULONGLONG now = GetTickCount64();
@@ -979,11 +995,11 @@ static void onPresent(IDXGISwapChain *sc) {
 }
 
 static HRESULT STDMETHODCALLTYPE h_Present(IDXGISwapChain *sc, UINT si, UINT fl) {
-	if (!(fl & DXGI_PRESENT_TEST)) onPresent(sc);
+	if (!(fl & DXGI_PRESENT_TEST)) { EnterCriticalSection(&g_cs); onPresent(sc); LeaveCriticalSection(&g_cs); }
 	return o_Present(sc, si, fl);
 }
 static HRESULT STDMETHODCALLTYPE h_Present1(IDXGISwapChain1 *sc, UINT si, UINT fl, const DXGI_PRESENT_PARAMETERS *pp) {
-	if (!(fl & DXGI_PRESENT_TEST)) onPresent((IDXGISwapChain *)sc);
+	if (!(fl & DXGI_PRESENT_TEST)) { EnterCriticalSection(&g_cs); onPresent((IDXGISwapChain *)sc); LeaveCriticalSection(&g_cs); }
 	return o_Present1(sc, si, fl, pp);
 }
 
@@ -1035,9 +1051,183 @@ static void initPaths(void) {
 	wcscat(g_logs, L"\\Logs");
 }
 
-__declspec(dllexport) int luaopen_lensdof(void *L) {
-	(void)L;
-	if (InterlockedExchange(&g_started, 1)) return 0;
+/* ------------------------------------------------------------------------- */
+/* API de Lua (tabla global LensDOF en el entorno de los hooks de DCS)          */
+/* Las funciones del Lua de DCS (5.1) se buscan en el modulo que llama a          */
+/* luaopen_lensdof (lua.dll); sin ellas el efecto funciona igual, sin la API.     */
+/* ------------------------------------------------------------------------- */
+typedef struct lua_State lua_State;
+typedef int (*lua_CFunction)(lua_State *);
+#define LUA_GLOBALSINDEX (-10002)
+#define LUA_TNIL 0
+#define LUA_TBOOLEAN 1
+#define LUA_TNUMBER 3
+#define LUA_TSTRING 4
+static struct {
+	void (*pushcclosure)(lua_State *, lua_CFunction, int);
+	void (*setfield)(lua_State *, int, const char *);
+	void (*createtable)(lua_State *, int, int);
+	void (*pushnumber)(lua_State *, double);
+	void (*pushstring)(lua_State *, const char *);
+	void (*pushboolean)(lua_State *, int);
+	void (*pushnil)(lua_State *);
+	void (*pushvalue)(lua_State *, int);
+	double (*tonumber)(lua_State *, int);
+	const char *(*tolstring)(lua_State *, int, size_t *);
+	int (*toboolean)(lua_State *, int);
+	int (*type)(lua_State *, int);
+	int (*gettop)(lua_State *);
+	void (*rawseti)(lua_State *, int, int);
+} LA;
+
+static int luaResolve(HMODULE m) {
+	if (!m) return 0;
+#define R(f, n) { FARPROC fp = GetProcAddress(m, n); if (!fp) { memset(&LA, 0, sizeof(LA)); return 0; } memcpy(&LA.f, &fp, sizeof(fp)); }
+	R(pushcclosure, "lua_pushcclosure") R(setfield, "lua_setfield") R(createtable, "lua_createtable")
+	R(pushnumber, "lua_pushnumber") R(pushstring, "lua_pushstring") R(pushboolean, "lua_pushboolean")
+	R(pushnil, "lua_pushnil") R(pushvalue, "lua_pushvalue") R(tonumber, "lua_tonumber") R(tolstring, "lua_tolstring")
+	R(toboolean, "lua_toboolean") R(type, "lua_type") R(gettop, "lua_gettop") R(rawseti, "lua_rawseti")
+#undef R
+	return 1;
+}
+
+static const char *argStr(lua_State *L, int i) {
+	return LA.type(L, i) == LUA_TSTRING ? LA.tolstring(L, i, NULL) : NULL;
+}
+static void tnum(lua_State *L, const char *k, double v) { LA.pushnumber(L, v); LA.setfield(L, -2, k); }
+static void tstr(lua_State *L, const char *k, const char *v) { LA.pushstring(L, v); LA.setfield(L, -2, k); }
+static void tbool(lua_State *L, const char *k, int v) { LA.pushboolean(L, v); LA.setfield(L, -2, k); }
+
+/* LensDOF.focus(metros): enfoque externo (Camera6DOF). 0 o nil = automatico. Caduca a los 0,5 s: hay que repetirlo. */
+static int l_focus(lua_State *L) {
+	double d = LA.type(L, 1) == LUA_TNUMBER ? LA.tonumber(L, 1) : 0.0;
+	if (!(d > 0.0) || d > 1.0e6) d = 0.0;
+	EnterCriticalSection(&g_cs);
+	g_extFocus = (float)d; g_extT = GetTickCount64();
+	LeaveCriticalSection(&g_cs);
+	return 0;
+}
+
+/* LensDOF.set(nombre, valor): cambia un ajuste en vivo. Devuelve true si lo conoce. */
+static int l_set(lua_State *L) {
+	const char *k = argStr(L, 1);
+	double v = LA.type(L, 2) == LUA_TBOOLEAN ? (LA.toboolean(L, 2) ? 1.0 : 0.0) : LA.tonumber(L, 2);
+	int known = 1;
+	if (!k) { LA.pushboolean(L, 0); return 1; }
+	EnterCriticalSection(&g_cs);
+	Config *c = &g_cfg;
+	if (!strcmp(k, "enabled")) c->enabled = v != 0;
+	else if (!strcmp(k, "debug")) c->debug = v < 0 ? 0 : v > 4 ? 4 : (int)v;
+	else if (!strcmp(k, "fnumber")) c->fnumber = clampf((float)v, 0.0f, 64.0f);
+	else if (!strcmp(k, "strength")) c->strength = clampf((float)v, 0.0f, 20.0f);
+	else if (!strcmp(k, "max_radius")) c->max_radius = clampf((float)v, 0.1f, 5.0f);
+	else if (!strcmp(k, "samples")) c->samples = v < 8 ? 8 : v > 256 ? 256 : (int)v;
+	else if (!strcmp(k, "focus_mode")) c->focus_mode = v < 0 ? 0 : v > 2 ? 2 : (int)v;
+	else if (!strcmp(k, "focus_area")) c->focus_area = clampf((float)v, 0.05f, 1.0f);
+	else if (!strcmp(k, "focus_manual")) c->focus_manual = clampf((float)v, 0.0f, 100000.0f);
+	else if (!strcmp(k, "focus_smooth")) c->focus_smooth = clampf((float)v, 0.0f, 10.0f);
+	else if (!strcmp(k, "focus_external")) c->focus_external = v != 0;
+	else known = 0;
+	LeaveCriticalSection(&g_cs);
+	if (known) slog("Lua: %s = %g", k, v); else slog("Lua: ajuste desconocido '%s'", k);
+	LA.pushboolean(L, known);
+	return 1;
+}
+
+/* LensDOF.profile([nombre | numero | "+1" | "-1"]): elige perfil; devuelve el nombre del perfil en uso */
+static int l_profile(lua_State *L) {
+	char name[48];
+	EnterCriticalSection(&g_cs);
+	int t = LA.type(L, 1);
+	int changed = 0;
+	if (t == LUA_TNUMBER) {
+		int i = (int)LA.tonumber(L, 1) - 1;
+		if (i >= 0 && i < g_nprof) { g_curProf = i; changed = 1; }
+	} else if (t == LUA_TSTRING) {
+		const char *a = LA.tolstring(L, 1, NULL);
+		if (!strcmp(a, "+1") || !strcmp(a, "next")) { g_curProf = (g_curProf + 1) % g_nprof; changed = 1; }
+		else if (!strcmp(a, "-1") || !strcmp(a, "prev")) { g_curProf = (g_curProf + g_nprof - 1) % g_nprof; changed = 1; }
+		else for (int i = 0; i < g_nprof; ++i) if (!_stricmp(g_prof[i].name, a)) { g_curProf = i; changed = 1; }
+	}
+	snprintf(name, sizeof(name), "%s", g_prof[g_curProf].name);
+	if (changed) logLens("Lua");
+	LeaveCriticalSection(&g_cs);
+	LA.pushstring(L, name);
+	return 1;
+}
+
+/* LensDOF.profiles(): lista de nombres */
+static int l_profiles(lua_State *L) {
+	EnterCriticalSection(&g_cs);
+	int n = g_nprof;
+	char names[MAX_PROFILES][48];
+	for (int i = 0; i < n; ++i) memcpy(names[i], g_prof[i].name, 48);
+	LeaveCriticalSection(&g_cs);
+	LA.createtable(L, n, 0);
+	for (int i = 0; i < n; ++i) { LA.pushstring(L, names[i]); LA.rawseti(L, -2, i + 1); }
+	return 1;
+}
+
+/* LensDOF.aperture(+1 | -1): cierra / abre un paso; devuelve el numero f */
+static int l_aperture(lua_State *L) {
+	double d = LA.tonumber(L, 1);
+	EnterCriticalSection(&g_cs);
+	if (d != 0) { apertureStep(d > 0 ? 1 : -1); logLens("Lua"); }
+	float f = fEff();
+	LeaveCriticalSection(&g_cs);
+	LA.pushnumber(L, f);
+	return 1;
+}
+
+/* LensDOF.info(): estado (enfoque segun la GPU, con hasta ~10 fotogramas de retraso) */
+static int l_info(lua_State *L) {
+	static const char *orig[4] = { "centro", "modelo", "externo", "fijo" };
+	EnterCriticalSection(&g_cs);
+	Config c = g_cfg;
+	char prof[48]; snprintf(prof, sizeof(prof), "%s", g_prof[g_curProf].name);
+	float f = fEff(), fo = g_prof[g_curProf].fopen, ext = extFocusNow();
+	float st[12]; memcpy(st, g_lastState, sizeof(st));
+	int have = g_haveState, pi = g_curProf + 1, pn = g_nprof;
+	LeaveCriticalSection(&g_cs);
+	int o = (int)(st[10] + 0.5f); if (o < 0 || o > 3) o = 0;
+	LA.createtable(L, 0, 16);
+	tstr(L, "version", LENSDOF_VERSION);
+	tbool(L, "enabled", c.enabled);
+	tnum(L, "debug", c.debug);
+	tstr(L, "profile", prof);
+	tnum(L, "profile_i", pi); tnum(L, "profile_n", pn);
+	tnum(L, "fnumber", f); tnum(L, "fopen", fo);
+	tnum(L, "focus_mode", c.focus_mode);
+	tbool(L, "focus_external", c.focus_external);
+	tnum(L, "external", ext);
+	if (have) {
+		tnum(L, "focus", st[0]); tnum(L, "target", st[1]); tstr(L, "source", orig[o]);
+		tnum(L, "fov", st[6] * 57.29578f); tnum(L, "near", st[4]); tnum(L, "far", st[5]);
+	}
+	tbool(L, "running", (GetTickCount64() - g_lastRunTick) < 1000);
+	return 1;
+}
+
+static int luaRegister(lua_State *L, HMODULE m) {
+	if (!luaResolve(m)) { slog("API de Lua: no se encuentran las funciones de Lua; sin tabla LensDOF"); return 0; }
+	LA.createtable(L, 0, 8);
+	LA.pushcclosure(L, l_focus, 0); LA.setfield(L, -2, "focus");
+	LA.pushcclosure(L, l_set, 0); LA.setfield(L, -2, "set");
+	LA.pushcclosure(L, l_profile, 0); LA.setfield(L, -2, "profile");
+	LA.pushcclosure(L, l_profiles, 0); LA.setfield(L, -2, "profiles");
+	LA.pushcclosure(L, l_aperture, 0); LA.setfield(L, -2, "aperture");
+	LA.pushcclosure(L, l_info, 0); LA.setfield(L, -2, "info");
+	LA.pushstring(L, LENSDOF_VERSION); LA.setfield(L, -2, "version");
+	LA.pushvalue(L, -1); LA.setfield(L, LUA_GLOBALSINDEX, "LensDOF");	/* global LensDOF; la tabla queda para require */
+	slog("API de Lua: tabla global LensDOF");
+	return 1;
+}
+
+__declspec(dllexport) int luaopen_lensdof(lua_State *L) {
+	HMODULE lm = NULL;
+	GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+	                   (LPCWSTR)__builtin_return_address(0), &lm);
+	if (InterlockedExchange(&g_started, 1)) return (L && luaRegister(L, lm)) ? 1 : 0;	/* otro estado de Lua: solo la API */
 	initPaths();
 	QueryPerformanceFrequency(&g_qpf);
 	wchar_t p[MAX_PATH];
@@ -1049,11 +1239,11 @@ __declspec(dllexport) int luaopen_lensdof(void *L) {
 	profLoad();
 	logLens("lente");
 	install();
-	return 0;
+	return (L && luaRegister(L, lm)) ? 1 : 0;
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD r, LPVOID x) {
 	(void)x;
-	if (r == DLL_PROCESS_ATTACH) { g_self = h; DisableThreadLibraryCalls(h); InitializeCriticalSection(&g_logCs); }
+	if (r == DLL_PROCESS_ATTACH) { g_self = h; DisableThreadLibraryCalls(h); InitializeCriticalSection(&g_logCs); InitializeCriticalSection(&g_cs); }
 	return TRUE;
 }

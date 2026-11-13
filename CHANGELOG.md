@@ -3,6 +3,37 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.3.0
+
+Conexión con Camera6DOF y API de Lua.
+
+- **API de Lua**: la DLL deja la tabla global `LensDOF` en el entorno de los hooks de DCS. Con ella otros mods pueden:
+  - mandar el enfoque (`focus`);
+  - cambiar ajustes en vivo (`set`);
+  - elegir el perfil y el diafragma (`profile`, `aperture`);
+  - leer el estado (`info`).
+- **Enfoque externo** (`focus_external = 1`): Camera6DOF puede mandar la distancia al avión que sigue la cámara. Si deja de
+  llegar (0,5 s), vuelve el enfoque automático.
+- La conexión del lado de Camera6DOF está preparada como parche en `dev/camera6dof/`, a falta de aplicarlo en su
+  repositorio. Incluye:
+  - el enfoque al avión de la vista de avión y del seguimiento;
+  - botones y estados de Touch Portal: encender / apagar, perfil, diafragma, enfoque al avión y modo de enfoque.
+- El estado del enfoque se lee de la GPU cada 10 fotogramas, no cada 60.
+- Búfer de estado de la GPU más compatible: un búfer tipado de 32 bits en lugar de uno estructurado.
+- **Pruebas con la DLL de verdad en Wine**: la API de Lua y el dibujo completo, con una escena que imita a DCS (HDR,
+  profundidad, stencil y tone mapping) y el compilador de shaders de Microsoft. Comprueban que:
+  - se encuentra el tone mapping;
+  - se enfoca al modelo a la distancia correcta;
+  - el avión enfocado no cambia;
+  - el fondo sale desenfocado sin perder luz.
+
+Instalar: si cambiaste `LensDOF.cfg`, guárdalo antes. Después activa la nueva versión en OvGME.
+
+Qué probar:
+- que todo siga como en la v0.2.0;
+- que `Logs\LensDOF.log` diga «API de Lua: tabla global LensDOF»;
+- que `dcs.log` diga «lensdof 0.3.0 cargado (API de Lua: tabla LensDOF)».
+
 ## v0.2.0
 
 Perfiles de lente y un bokeh mucho más limpio.

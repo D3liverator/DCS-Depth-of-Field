@@ -1,0 +1,194 @@
+/*
+ * Prueba de lensdof.dll en Wine (sin DCS): imita lo que DCS hace en cada fotograma, con el mismo orden y los mismos
+ * formatos: escena HDR (RGBA16F, MSAA) con profundidad D32_S8 y stencil (un "avion" = modelo a AVION_M metros delante de
+ * un fondo a FONDO_M), y despues el tone mapping (Draw(3) con t0 = HDR, t4 = Texture3D, b7 = cPerView, salida RGBA8).
+ * Uso: prueba_d3d.exe <carpeta Scripts\LensDOF> <MSAA> <salida.raw> [segundos]
+ * Escribe la imagen final (RGBA8, W x H) en salida.raw y devuelve 0 si todo fue bien.
+ */
+#define COBJMACROS
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <d3d11.h>
+#include <d3dcompiler.h>
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+#define W 320
+#define H 180
+#define NEAR_M 1.0f
+#define FAR_M 20000.0f
+#define AVION_M 30.0f
+#define FONDO_M 5000.0f
+#define FOV_DEG 40.0f
+
+typedef HRESULT (WINAPI *PFN_Compile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
+static PFN_Compile pCompile;
+
+static ID3DBlob *compile(const char *src, const char *entry, const char *target, int ms) {
+	char msb[8]; snprintf(msb, sizeof(msb), "%d", ms);
+	D3D_SHADER_MACRO mac[] = { { "MS", msb }, { NULL, NULL } };
+	ID3DBlob *b = NULL, *e = NULL;
+	HRESULT hr = pCompile(src, strlen(src), "prueba", mac, NULL, entry, target, 0, 0, &b, &e);
+	if (FAILED(hr)) { printf("ERROR compilando %s: %s\n", entry, e ? (const char *)ID3D10Blob_GetBufferPointer(e) : "?"); return NULL; }
+	return b;
+}
+
+static const char *SRC =
+"cbuffer S : register(b0) { float4 rect; float depth; float3 tint; };\n"
+"struct V { float4 p : SV_Position; float2 uv : T; };\n"
+"V VS(uint id : SV_VertexID) { V o; float2 uv = float2((id << 1) & 2, id & 2); o.uv = uv; o.p = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); return o; }\n"
+"struct O { float4 c : SV_Target0; float d : SV_Depth; };\n"
+"O PS_Escena(V i) {\n"
+"  if (any(i.uv < rect.xy) || any(i.uv > rect.zw)) discard;\n"
+"  int2 q = int2(i.p.xy) / 4;\n"
+"  float chk = ((q.x + q.y) & 1) ? 1.0 : 0.15;\n"
+"  O o; o.c = float4(chk * tint, 1); o.d = depth; return o;\n"
+"}\n"
+"#if MS > 1\n"
+"Texture2DMS<float4, MS> tHdr : register(t0);\n"
+"float4 hdrAt(int2 p) { return tHdr.Load(p, 0); }\n"
+"#else\n"
+"Texture2D<float4> tHdr : register(t0);\n"
+"float4 hdrAt(int2 p) { return tHdr.Load(int3(p, 0)); }\n"
+"#endif\n"
+"Texture3D<float4> tLut : register(t4);\n"
+"float4 PS_Tonemap(V i) : SV_Target0 { float3 c = hdrAt(int2(i.p.xy)).rgb; c = c / (1 + c); return float4(c + tLut.Load(int4(0,0,0,0)).rgb * 0.0, 1); }\n";
+
+/* profundidad de D3D (0 cerca, 1 lejos) para una distancia z con la proyeccion de la prueba */
+static float depthOf(float z) { return FAR_M / (FAR_M - NEAR_M) - NEAR_M * FAR_M / ((FAR_M - NEAR_M) * z); }
+
+static void inv4(const float *m, float *o) {
+	float a[4][8];
+	for (int i = 0; i < 4; i++) for (int j = 0; j < 8; j++) a[i][j] = j < 4 ? m[i * 4 + j] : (j - 4 == i);
+	for (int c = 0; c < 4; c++) {
+		int p = c; for (int r = c + 1; r < 4; r++) if (fabsf(a[r][c]) > fabsf(a[p][c])) p = r;
+		for (int j = 0; j < 8; j++) { float t = a[c][j]; a[c][j] = a[p][j]; a[p][j] = t; }
+		float d = a[c][c]; for (int j = 0; j < 8; j++) a[c][j] /= d;
+		for (int r = 0; r < 4; r++) if (r != c) { float f = a[r][c]; for (int j = 0; j < 8; j++) a[r][j] -= f * a[c][j]; }
+	}
+	for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) o[i * 4 + j] = a[i][j + 4];
+}
+
+int main(int argc, char **argv) {
+	if (argc < 4) { printf("uso: prueba_d3d <carpeta LensDOF> <MSAA> <salida.raw>\n"); return 2; }
+	int ms = atoi(argv[2]);
+	double secs = argc > 4 ? atof(argv[4]) : 1.5;
+	HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
+	pCompile = dc ? (PFN_Compile)(void *)GetProcAddress(dc, "D3DCompile") : NULL;
+	if (!pCompile) { printf("ERROR sin d3dcompiler_47\n"); return 1; }
+
+	char dll[MAX_PATH]; snprintf(dll, sizeof(dll), "%s\\lensdof.dll", argv[1]);
+	HMODULE lm = LoadLibraryA(dll);
+	if (!lm) { printf("ERROR no se carga %s (%lu)\n", dll, GetLastError()); return 1; }
+	int (*luaopen)(void *) = (int (*)(void *))(void *)GetProcAddress(lm, "luaopen_lensdof");
+	if (!luaopen) { printf("ERROR sin luaopen_lensdof\n"); return 1; }
+	luaopen(NULL);	/* instala los ganchos (sin Lua) */
+
+	WNDCLASSA wc; memset(&wc, 0, sizeof(wc)); wc.lpfnWndProc = DefWindowProcA; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "prueba";
+	RegisterClassA(&wc);
+	HWND wnd = CreateWindowA("prueba", "prueba", WS_OVERLAPPEDWINDOW, 0, 0, W, H, NULL, NULL, wc.hInstance, NULL);
+	DXGI_SWAP_CHAIN_DESC sd; memset(&sd, 0, sizeof(sd));
+	sd.BufferCount = 1; sd.BufferDesc.Width = W; sd.BufferDesc.Height = H; sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.OutputWindow = wnd; sd.SampleDesc.Count = 1; sd.Windowed = TRUE;
+	ID3D11Device *dev; ID3D11DeviceContext *c; IDXGISwapChain *sc;
+	D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
+	if (FAILED(D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &fl, 1, D3D11_SDK_VERSION, &sd, &sc, &dev, NULL, &c))) {
+		printf("ERROR sin dispositivo D3D11\n"); return 1;
+	}
+
+	/* escena HDR, profundidad + stencil (como DCS), salida LDR, LUT 3D */
+	D3D11_TEXTURE2D_DESC td; memset(&td, 0, sizeof(td));
+	td.Width = W; td.Height = H; td.MipLevels = 1; td.ArraySize = 1; td.SampleDesc.Count = ms; td.Usage = D3D11_USAGE_DEFAULT;
+	td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	ID3D11Texture2D *hdr; ID3D11RenderTargetView *hdrRtv; ID3D11ShaderResourceView *hdrSrv;
+	if (FAILED(ID3D11Device_CreateTexture2D(dev, &td, NULL, &hdr))) { printf("ERROR textura HDR\n"); return 1; }
+	ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)hdr, NULL, &hdrRtv);
+	ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)hdr, NULL, &hdrSrv);
+	td.Format = DXGI_FORMAT_R32G8X24_TYPELESS; td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+	ID3D11Texture2D *dep; ID3D11DepthStencilView *dsv;
+	if (FAILED(ID3D11Device_CreateTexture2D(dev, &td, NULL, &dep))) { printf("ERROR textura de profundidad\n"); return 1; }
+	D3D11_DEPTH_STENCIL_VIEW_DESC dv; memset(&dv, 0, sizeof(dv));
+	dv.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT; dv.ViewDimension = ms > 1 ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
+	if (FAILED(ID3D11Device_CreateDepthStencilView(dev, (ID3D11Resource *)dep, &dv, &dsv))) { printf("ERROR vista de profundidad\n"); return 1; }
+	td.SampleDesc.Count = 1; td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.BindFlags = D3D11_BIND_RENDER_TARGET;
+	ID3D11Texture2D *ldr; ID3D11RenderTargetView *ldrRtv;
+	ID3D11Device_CreateTexture2D(dev, &td, NULL, &ldr);
+	ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)ldr, NULL, &ldrRtv);
+	td.BindFlags = 0; td.Usage = D3D11_USAGE_STAGING; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	ID3D11Texture2D *stg; ID3D11Device_CreateTexture2D(dev, &td, NULL, &stg);
+	D3D11_TEXTURE3D_DESC t3; memset(&t3, 0, sizeof(t3));
+	t3.Width = t3.Height = t3.Depth = 4; t3.MipLevels = 1; t3.Format = DXGI_FORMAT_R8G8B8A8_UNORM; t3.Usage = D3D11_USAGE_DEFAULT; t3.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	ID3D11Texture3D *lut; ID3D11ShaderResourceView *lutSrv;
+	ID3D11Device_CreateTexture3D(dev, &t3, NULL, &lut); ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)lut, NULL, &lutSrv);
+
+	/* cPerView: gProjInv (matriz 6) y gNearFarFovZoom (byte 1600) */
+	float view[404]; memset(view, 0, sizeof(view));
+	float fov = FOV_DEG * 3.14159265f / 180.0f, xs = 1.0f / tanf(fov * 0.5f), ys = xs * W / H;
+	float P[16] = { xs, 0, 0, 0,  0, ys, 0, 0,  0, 0, FAR_M / (FAR_M - NEAR_M), 1,  0, 0, -NEAR_M * FAR_M / (FAR_M - NEAR_M), 0 };
+	float Pi[16]; inv4(P, Pi);
+	for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { view[64 + i * 4 + j] = P[j * 4 + i]; view[80 + i * 4 + j] = Pi[j * 4 + i]; }	/* column_major */
+	view[400] = NEAR_M; view[401] = FAR_M; view[402] = fov; view[403] = fov / 1.0471976f;
+	D3D11_BUFFER_DESC bd; memset(&bd, 0, sizeof(bd)); bd.ByteWidth = sizeof(view); bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	D3D11_SUBRESOURCE_DATA srd = { view, 0, 0 };
+	ID3D11Buffer *viewCb; ID3D11Device_CreateBuffer(dev, &bd, &srd, &viewCb);
+	bd.ByteWidth = 32; ID3D11Buffer *sceneCb; ID3D11Device_CreateBuffer(dev, &bd, NULL, &sceneCb);
+
+	ID3DBlob *bVs = compile(SRC, "VS", "vs_5_0", ms), *bSc = compile(SRC, "PS_Escena", "ps_5_0", ms), *bTm = compile(SRC, "PS_Tonemap", "ps_5_0", ms);
+	if (!bVs || !bSc || !bTm) return 1;
+	ID3D11VertexShader *vs; ID3D11PixelShader *psSc, *psTm;
+	ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(bVs), ID3D10Blob_GetBufferSize(bVs), NULL, &vs);
+	ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(bSc), ID3D10Blob_GetBufferSize(bSc), NULL, &psSc);
+	ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(bTm), ID3D10Blob_GetBufferSize(bTm), NULL, &psTm);
+	D3D11_DEPTH_STENCIL_DESC dd; memset(&dd, 0, sizeof(dd));
+	dd.DepthEnable = TRUE; dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; dd.DepthFunc = D3D11_COMPARISON_ALWAYS;
+	dd.StencilEnable = TRUE; dd.StencilReadMask = dd.StencilWriteMask = 0xFF;
+	dd.FrontFace.StencilFunc = dd.BackFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
+	dd.FrontFace.StencilPassOp = dd.BackFace.StencilPassOp = D3D11_STENCIL_OP_REPLACE;
+	dd.FrontFace.StencilFailOp = dd.BackFace.StencilFailOp = dd.FrontFace.StencilDepthFailOp = dd.BackFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
+	ID3D11DepthStencilState *dss; ID3D11Device_CreateDepthStencilState(dev, &dd, &dss);
+	D3D11_RASTERIZER_DESC rd; memset(&rd, 0, sizeof(rd)); rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
+	rd.MultisampleEnable = ms > 1;
+	ID3D11RasterizerState *rs; ID3D11Device_CreateRasterizerState(dev, &rd, &rs);
+	D3D11_VIEWPORT vp = { 0, 0, W, H, 0, 1 };
+
+	ULONGLONG t0 = GetTickCount64();
+	for (int f = 0; f < 20 || GetTickCount64() - t0 < (ULONGLONG)(secs * 1000.0); f++) {
+		/* escena: fondo (stencil 7<<3 = vacio... se usa 0 = superficie) y avion (stencil 1<<3 = modelo) */
+		ID3D11DeviceContext_OMSetRenderTargets(c, 1, &hdrRtv, dsv);
+		float clr[4] = { 0.2f, 0.3f, 0.5f, 1 };
+		ID3D11DeviceContext_ClearRenderTargetView(c, hdrRtv, clr);
+		ID3D11DeviceContext_ClearDepthStencilView(c, dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+		ID3D11DeviceContext_RSSetViewports(c, 1, &vp); ID3D11DeviceContext_RSSetState(c, rs);
+		ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		ID3D11DeviceContext_VSSetShader(c, vs, NULL, 0); ID3D11DeviceContext_PSSetShader(c, psSc, NULL, 0);
+		ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &sceneCb);
+		float s1[8] = { 0, 0, 1, 1, depthOf(FONDO_M), 1.0f, 0.8f, 0.6f };
+		ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, s1, 0, 0);
+		ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 0);
+		ID3D11DeviceContext_Draw(c, 3, 0);
+		float s2[8] = { 0.30f, 0.40f, 0.62f, 0.62f, depthOf(AVION_M), 0.3f, 0.6f, 1.6f };	/* avion un poco a la izquierda del centro */
+		ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, s2, 0, 0);
+		ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 1 << 3);
+		ID3D11DeviceContext_Draw(c, 3, 0);
+		/* tone mapping (lo que busca LensDOF) */
+		ID3D11DeviceContext_OMSetRenderTargets(c, 1, &ldrRtv, NULL);
+		ID3D11DeviceContext_PSSetShader(c, psTm, NULL, 0);
+		ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &hdrSrv); ID3D11DeviceContext_PSSetShaderResources(c, 4, 1, &lutSrv);
+		ID3D11DeviceContext_PSSetConstantBuffers(c, 7, 1, &viewCb);
+		ID3D11DeviceContext_Draw(c, 3, 0);
+		ID3D11ShaderResourceView *nul[5] = { 0 };
+		ID3D11DeviceContext_PSSetShaderResources(c, 0, 5, nul);
+		IDXGISwapChain_Present(sc, 0, 0);
+		Sleep(15);
+	}
+	ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)stg, (ID3D11Resource *)ldr);
+	D3D11_MAPPED_SUBRESOURCE m;
+	if (FAILED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)stg, 0, D3D11_MAP_READ, 0, &m))) { printf("ERROR al leer la imagen\n"); return 1; }
+	FILE *o = fopen(argv[3], "wb");
+	for (int y = 0; y < H; y++) fwrite((char *)m.pData + y * m.RowPitch, 1, W * 4, o);
+	fclose(o);
+	ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)stg, 0);
+	printf("ok\n");
+	ExitProcess(0);
+}

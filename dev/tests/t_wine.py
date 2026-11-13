@@ -1,0 +1,121 @@
+# -*- coding: utf-8 -*-
+"""lensdof.dll de verdad en Wine, sin DCS (se salta si falta Wine, xvfb-run, MinGW o lo de dev/wine/preparar.sh):
+- API de Lua (dev/wine/prueba_api.lua con un Lua 5.1 para Windows);
+- dibujo (dev/wine/prueba_d3d.c imita a DCS: escena HDR con profundidad y stencil, y tone mapping): los ganchos encuentran el
+  tone mapping, los shaders compilan con el d3dcompiler_47 de Microsoft, el enfoque va al "avion" (modelo del stencil) y el
+  fondo sale desenfocado sin tocar el avion. Wine (wined3d) no admite MSAA con lectura en shaders: solo se prueba sin MSAA."""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+LENS = os.path.join(ROOT, 'es', 'DCS-Depth-of-Field', 'Scripts', 'LensDOF')
+WDIR = os.path.join(ROOT, 'dev', 'wine')
+CACHE = os.environ.get('LENSDOF_WINE', os.path.expanduser('~/.cache/lensdof-wine'))
+fallos = []
+
+
+def ok(cond, msg):
+    print(('  ok  ' if cond else 'FALLO ') + msg)
+    if not cond:
+        fallos.append(msg)
+
+
+falta = [x for x in ('wine', 'xvfb-run', 'x86_64-w64-mingw32-gcc') if not shutil.which(x)]
+falta += [x for x in ('d3dcompiler_47.dll', 'lua.exe', 'lua.dll') if not os.path.isfile(os.path.join(CACHE, x))]
+if falta:
+    print('saltada: falta %s (sh dev/wine/preparar.sh)' % ', '.join(falta))
+    sys.exit(0)
+try:
+    import numpy as np
+except ImportError:
+    print('saltada: falta numpy')
+    sys.exit(0)
+
+T = tempfile.mkdtemp(prefix='lensdof_wine_')
+ENV = dict(os.environ, WINEDEBUG='-all', WINEDLLOVERRIDES='d3dcompiler_47=n')
+
+
+def winpath(p):
+    return 'Z:' + p.replace('/', '\\')
+
+
+def sandbox(name, **cfg):
+    sg = os.path.join(T, name)
+    os.makedirs(os.path.join(sg, 'Logs'))
+    shutil.copytree(LENS, os.path.join(sg, 'Scripts', 'LensDOF'))
+    p = os.path.join(sg, 'Scripts', 'LensDOF', 'LensDOF.cfg')
+    s = open(p, newline='').read()
+    for k, v in cfg.items():
+        s = re.sub(r'(?m)^%s\s*=\s*[^;\r\n]*' % k, '%s = %s ' % (k, v), s)
+    open(p, 'w', newline='').write(s)
+    return sg
+
+
+try:
+    # 1. API de Lua
+    sg = sandbox('api')
+    r = subprocess.run(['wine', os.path.join(CACHE, 'lua.exe'), winpath(os.path.join(WDIR, 'prueba_api.lua')),
+                        winpath(os.path.join(sg, 'Scripts', 'LensDOF'))], cwd=sg, env=ENV, capture_output=True, text=True,
+                       timeout=180)
+    out = r.stdout
+    for ln in out.splitlines():
+        if ln.startswith('FALLO'):
+            print('  (api) ' + ln)
+    ok('fin 0 fallos' in out, 'API de Lua (%d comprobaciones)' % out.count('  ok  '))
+    log = open(os.path.join(sg, 'Logs', 'LensDOF.log')).read() if os.path.exists(os.path.join(sg, 'Logs', 'LensDOF.log')) else ''
+    ok('API de Lua: tabla global LensDOF' in log, 'registro: la API se crea')
+
+    # 2. dibujo
+    exe = os.path.join(T, 'prueba_d3d.exe')
+    subprocess.run(['x86_64-w64-mingw32-gcc', '-O1', '-o', exe, os.path.join(WDIR, 'prueba_d3d.c'), '-ld3d11', '-ldxgi', '-lgdi32',
+                    '-luser32'], check=True)
+    shutil.copy(os.path.join(CACHE, 'd3dcompiler_47.dll'), T)
+    imgs = {}
+    for en, secs in ((0, 2), (1, 11)):
+        sg = sandbox('d3d%d' % en, enabled=en, strength=100, max_radius=5)
+        raw = os.path.join(sg, 'img.raw')
+        r = subprocess.run(['xvfb-run', '-a', 'wine', exe, winpath(os.path.join(sg, 'Scripts', 'LensDOF')), '1', winpath(raw),
+                            str(secs)], cwd=sg, env=ENV, capture_output=True, text=True, timeout=300)
+        ok('ok' in r.stdout.split(), 'prueba_d3d %s' % ('con efecto' if en else 'sin efecto') + ('' if 'ok' in r.stdout.split() else ': ' + (r.stdout + r.stderr)[-300:]))
+        imgs[en] = np.frombuffer(open(raw, 'rb').read(), np.uint8).reshape(180, 320, 4)[..., :3].astype(float) \
+            if os.path.exists(raw) else None
+        if en:
+            log = open(os.path.join(sg, 'Logs', 'LensDOF.log')).read()
+            ok('error' not in log.lower().replace('errores 0', ''), 'registro sin errores')
+            ok(re.search(r'shaders compilados \(MSAA 1\)', log) is not None, 'los shaders compilan con d3dcompiler_47')
+            m = re.search(r'tone mapping visto (\d+), LensDOF aplicado (\d+)', log)
+            ok(m is not None and int(m.group(2)) > 50 and m.group(1) == m.group(2), 'encuentra el tone mapping y se aplica (%s)'
+               % (m and m.group(0)))
+            m = re.search(r'enfoque ([\d.]+) m \(buscado ([\d.]+) m en (\w+)', log)
+            ok(m is not None and abs(float(m.group(1)) - 30) < 0.5 and m.group(3) == 'modelo',
+               'enfoca al modelo del stencil a 30 m (%s)' % (m and m.group(0)))
+            m = re.search(r'distancias ([\d.]+)-([\d.]+) m', log)
+            ok(m is not None and abs(float(m.group(1)) - 30) < 0.5 and abs(float(m.group(2)) - 5000) < 5,
+               'distancias de la escena 30-5000 m (%s)' % (m and m.group(0)))
+    a, b = imgs.get(0), imgs.get(1)
+    if a is not None and b is not None:
+        av = (slice(80, 100), slice(110, 180))          # dentro del avion (x 96-198, y 72-111)
+        bg = (slice(140, 175), slice(20, 300))          # fondo
+        d = np.abs(a[av] - b[av]).mean()
+        ok(d < 2.0, 'el avion enfocado no cambia (diferencia media %.2f)' % d)
+        sa, sb = a[bg].std(), b[bg].std()
+        ok(sb < 0.35 * sa, 'el fondo sale desenfocado (contraste %.1f -> %.1f)' % (sa, sb))
+        hdr = lambda x: (x / 255.0) / np.maximum(1.0 - x / 255.0, 1e-3)     # deshace el tone mapping de la prueba: c / (1 + c)
+        ha, hb = hdr(a[bg]).mean(), hdr(b[bg]).mean()
+        ok(abs(ha - hb) < 0.05 * ha, 'el desenfoque conserva la luz del fondo en HDR (%.3f -> %.3f)' % (ha, hb))
+        try:
+            from PIL import Image
+            out = os.path.join(ROOT, 'dist', 'wine')
+            os.makedirs(out, exist_ok=True)
+            Image.fromarray(np.concatenate([a, b], axis=1).astype(np.uint8)).save(os.path.join(out, 'sin_y_con.png'))
+        except Exception:
+            pass
+finally:
+    shutil.rmtree(T, ignore_errors=True)
+
+print('%d fallos' % len(fallos))
+sys.exit(1 if fallos else 0)

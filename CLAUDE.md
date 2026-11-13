@@ -48,8 +48,18 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   también** (`t_simulador.py` comprueba fragmentos clave de los dos).
 - Stencil de DCS (`common/stencil.hlsl`): bits 3-5 = tipo de superficie (1 = modelo, 5 = cabina, 7 = vacío); vista
   `X32_TYPELESS_G8X24_UINT`.
-- Estado en la GPU (`uState`): [0] enfoque suavizado, buscado, k, radio; [1] distancias mín./máx., FOV; [2] punto de
-  enfoque y su origen (0 centro, 1 modelo, 2 externo, 3 fijo). Se lee cada 60 aplicaciones para `Logs\LensDOF.log`.
+- Estado en la GPU (`uState`, búfer tipado R32_FLOAT de 12 valores: leer un UAV tipado en D3D11 solo está garantizado
+  con R32): [0] enfoque suavizado, buscado, k, radio; [1] distancias mín./máx., FOV; [2] punto de enfoque y su origen
+  (0 centro, 1 modelo, 2 externo, 3 fijo). Se lee cada 10 aplicaciones (registro y `LensDOF.info()`).
+- **API de Lua**: `luaopen_lensdof` busca las funciones de Lua 5.1 en el módulo que la llama (`__builtin_return_address`
+  → lua.dll de DCS) y crea la tabla global `LensDOF` (`focus`, `set`, `profile`, `profiles`, `aperture`, `info`). Los
+  hilos de Lua y de dibujo comparten ajustes y estado con el bloqueo `g_cs`. Enfoque externo: caduca a los 0,5 s.
+- **Camera6DOF**: la conexión de su lado es el parche de `dev/camera6dof/` (ver su LEEME). No se aplica en su repositorio
+  sin que lo pida el usuario.
+- **Pruebas en Wine** (`dev/tests/t_wine.py`, `dev/wine/`): la DLL de verdad sin DCS. Por un lado, la API de Lua con un
+  Lua 5.1 para Windows. Por otro, el dibujo con `prueba_d3d.c`, que imita la escena y el tone mapping de DCS, y con el
+  `d3dcompiler_47.dll` de Microsoft: el de Wine no compila todo el hlsl. Se preparan con `sh dev/wine/preparar.sh`, y la
+  prueba se salta si falta algo. wined3d no admite MSAA con lectura en shaders, así que solo se prueba sin MSAA.
 
 ## Reglas del código
 

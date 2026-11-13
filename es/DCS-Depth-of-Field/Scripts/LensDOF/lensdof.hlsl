@@ -81,8 +81,11 @@ cbuffer LensParams : register(b0)
 //   [0] = (enfoque suavizado m, enfoque buscado m, k, radio de muestreo px completos)
 //   [1] = (distancia minima, distancia maxima, fov rad, 1 si es valido)
 //   [2] = (punto de enfoque x, y en px, origen: 0 centro / 1 modelo / 2 externo / 3 fijo, 0)
-RWStructuredBuffer<float4> uState : register(u0);
-StructuredBuffer<float4>   sState : register(t3);
+// (bufer tipado R32_FLOAT de 12 valores: la lectura de un UAV tipado solo esta garantizada en D3D11 con R32)
+RWBuffer<float> uState : register(u0);
+Buffer<float>   sState : register(t3);
+float4 stateAt(uint i) { return float4(sState[i * 4], sState[i * 4 + 1], sState[i * 4 + 2], sState[i * 4 + 3]); }
+void stateSet(uint i, float4 v) { uState[i * 4] = v.x; uState[i * 4 + 1] = v.y; uState[i * 4 + 2] = v.z; uState[i * 4 + 3] = v.w; }
 
 Texture2D<float4> tColor : register(t0);	// imagen HDR resuelta (resolucion completa)
 #if MSAA_SAMPLES > 1
@@ -253,9 +256,9 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 	target = clamp(target, 0.1, pFocusMax);
 
 	// suavizado en escala logaritmica (igual de suave de 50 a 100 m que de 500 a 1000 m)
-	float prev = uState[0].x;
+	float prev = uState[0];
 	float S = target;
-	if (prev > 0.0 && prev < 1.0e7 && uState[1].w > 0.5) {
+	if (prev > 0.0 && prev < 1.0e7 && uState[7] > 0.5) {
 		float a = 1.0 - exp(-pDt / max(pFocusTau, 1.0e-3));
 		S = exp(lerp(log(prev), log(target), saturate(a)));
 	}
@@ -270,9 +273,9 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 	float maxR = maxRadiusPx();
 	float rk = min(maxR, max(abs(cocOf(dmin, Sl, k, maxR)), abs(cocOf(dmax, Sl, k, maxR))));
 
-	uState[0] = float4(Sl, target, k, rk);
-	uState[1] = float4(dmin, dmax, fov, 1.0);
-	uState[2] = float4(fp, origin, 0.0);
+	stateSet(0, float4(Sl, target, k, rk));
+	stateSet(1, float4(dmin, dmax, fov, 1.0));
+	stateSet(2, float4(fp, origin, 0.0));
 }
 
 // ----- CS_Down: media resolucion --------------------------------------------------------------------------
@@ -280,7 +283,7 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 void CS_Down(uint3 id : SV_DispatchThreadID)
 {
 	if (any(id.xy >= (uint2)pHalf)) return;
-	float4 st = sState[0];
+	float4 st = stateAt(0);
 	float maxR = maxRadiusPx();
 	int2 p0 = int2(id.xy) * 2;
 	float3 col = 0;
@@ -308,7 +311,7 @@ void CS_Pre(uint3 id : SV_DispatchThreadID)
 	float4 c = tHalf.Load(int3(id.xy, 0));
 	int n = clamp((int)pSamples, 8, 256);
 	float pr = min(abs(c.a) * 0.5 * 1.8 / sqrt((float)n), 3.0) * 0.5;	// separacion de las 5x5 tomas (px de media res.)
-	if (pr < 0.05 || sState[0].w < 1.0) { uBokeh[id.xy] = c; return; }
+	if (pr < 0.05 || stateAt(0).w < 1.0) { uBokeh[id.xy] = c; return; }
 	float2 inv = 1.0 / pHalf;
 	float2 uv0 = (float2(id.xy) + 0.5) * inv;
 	int2 lim = int2(pHalf) - 1;
@@ -339,7 +342,7 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 {
 	if (any(id.xy >= (uint2)pHalf)) return;
 	float4 ctr = tHalf.Load(int3(id.xy, 0));
-	float rk = sState[0].w * 0.5;		// radio de muestreo en px de media resolucion
+	float rk = stateAt(0).w * 0.5;		// radio de muestreo en px de media resolucion
 	if (rk < 0.5) { uBokeh[id.xy] = float4(ctr.rgb, 0); return; }
 	float c0s = ctr.a * 0.5;			// CoC con signo, px de media resolucion
 	float c0 = abs(c0s);
@@ -388,7 +391,7 @@ void CS_Filter(uint3 id : SV_DispatchThreadID)
 	if (any(id.xy >= (uint2)pHalf)) return;
 	float4 b0 = tBokeh.Load(int3(id.xy, 0));
 	float c0 = tHalf.Load(int3(id.xy, 0)).a;
-	if (abs(c0) < 1.5 || sState[0].w < 1.0) { uBokeh[id.xy] = b0; return; }
+	if (abs(c0) < 1.5 || stateAt(0).w < 1.0) { uBokeh[id.xy] = b0; return; }
 	int2 lim = int2(pHalf) - 1;
 	float4 acc = 0;
 	float wsum = 0;
@@ -440,7 +443,7 @@ float4 bokehAt(float2 uv, float cs)
 float4 PS_Composite(VSOut i) : SV_Target0
 {
 	int2 p = int2(i.pos.xy);
-	float4 st = sState[0];
+	float4 st = stateAt(0);
 	float maxR = maxRadiusPx();
 	float cs = cocAt(distAt(p), i.pos.xy, st.x, st.z, maxR);
 	float3 sharp = tColor.Load(int3(p, 0)).rgb;
@@ -462,7 +465,7 @@ float4 PS_Composite(VSOut i) : SV_Target0
 		float2 dc = abs(i.pos.xy - pSize * 0.5);
 		if (((dc.x < 1.0 && dc.y < 14.0) || (dc.y < 1.0 && dc.x < 14.0)) && max(dc.x, dc.y) > 3.0)
 			col = float3(8.0, 8.0, 8.0);
-		float4 s2 = sState[2];
+		float4 s2 = stateAt(2);
 		float2 df = abs(i.pos.xy - (s2.xy + 0.5));
 		float dmax = max(df.x, df.y);
 		if (dmax > 8.0 && dmax < 11.0)
