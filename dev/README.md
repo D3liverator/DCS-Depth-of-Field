@@ -9,6 +9,7 @@ Fuentes, pruebas y scripts de trabajo. No se incluye en el paquete publicado.
   (shaders con glslang) y `sello.py` (huella de las fuentes).
 - `wine/` — pruebas de la DLL de verdad en Wine (`preparar.sh` instala y descarga lo necesario; `prueba_d3d.c` imita
   el dibujo de DCS; `prueba_api.lua` prueba la API de Lua). Las lanza `tests/t_wine.py`.
+- `configurador/` — `construir.py` genera `es/DCS-Depth-of-Field-Configurador.html` desde `plantilla.html` y `esquema.py`.
 - `simulador/bokeh.py` — copia en numpy de los shaders; saca imágenes de los perfiles (`dist/simulador/`).
 - `camera6dof/` — parche propuesto para Camera6DOF (enfoque al avión y Touch Portal) y su LEEME.
 - `sonda/` — DLL de diagnóstico del orden de dibujo de DCS (histórico, no se publica).

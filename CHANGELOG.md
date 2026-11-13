@@ -3,6 +3,26 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.5.0
+
+Configurador HTML.
+
+- `DCS-Depth-of-Field-Configurador.html`, en el zip junto al LEEME, se abre con el navegador y no necesita internet:
+  - pestaña **Ajustes**: todo `LensDOF.cfg`, con su explicación;
+  - pestaña **Perfiles de lente**: cambiar, duplicar, crear, renombrar y borrar perfiles, con una vista previa de la
+    forma del bokeh, el viñeteo y los destellos (y un control del número f).
+- Abre tus archivos (o arrástralos a la página) y descarga el resultado. Conserva los comentarios, escribe ASCII y CRLF
+  como espera DCS y marca lo que cambiaste.
+- La forma del bokeh de la vista previa es la del shader; las pruebas comprueban que coinciden.
+
+Instalar: activa la nueva versión en OvGME. El configurador va en la raíz del zip, así que no se copia a DCS: ábrelo
+desde el zip o desde la carpeta de mods de OvGME.
+
+Qué probar:
+- Abre tu `LensDOF.cfg` en el configurador, cambia el número f, descárgalo, ponlo en `Scripts\LensDOF\` y pulsa
+  Ctrl+Mayús+F10 en DCS.
+- Crea un perfil nuevo, elígelo en la pestaña Ajustes, descarga los dos archivos y prueba el perfil en DCS.
+
 ## v0.4.0
 
 Efectos de lente sobre toda la imagen. Todos se ajustan.

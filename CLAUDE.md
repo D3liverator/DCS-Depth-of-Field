@@ -17,6 +17,11 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   nombre que el zip). Lo crea `dev/release.sh` y lo valida `dev/ovgme.py`. El destino del perfil de OvGME es
   **`Saved Games\DCS`** (no la instalación): no rompe el Integrity Check.
   - `LEEME.md` — instrucciones para el usuario final (raíz del zip).
+  - `DCS-Depth-of-Field-Configurador.html` — **generado** por `dev/configurador/construir.py` desde `plantilla.html`,
+    `esquema.py` (claves, límites y textos de los dos .cfg) y los .cfg del paquete (valores de partida). Va en la raíz del
+    zip. Su lógica (`<script id="nucleo">`) lee y escribe los .cfg sin tocar lo que no cambia; `shapeR` y `lensParams`
+    son copia del shader y de `profParams()`. Una clave nueva en la DLL va también en `esquema.py` (`t_configurador.py`
+    lo comprueba, la ejecuta en Node y la página en Chromium con Playwright).
   - `README.txt` — descripción que muestra OvGME: **solo ASCII** y **CRLF**; primera línea `DCS-Depth-of-Field vX.Y.Z`.
   - `DCS-Depth-of-Field/` — espejo de `Saved Games\DCS`: `Scripts/Hooks/LensDOF-hook.lua` (carga la DLL con `require`;
     en `Scripts/Hooks` **solo** ese .lua: DCS ejecuta cualquier .lua de esa carpeta) y `Scripts/LensDOF/` con

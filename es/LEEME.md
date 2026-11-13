@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.4.0
+# DCS-Depth-of-Field v0.5.0
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -128,6 +128,21 @@ claves en `LensDOF_perfiles.cfg` (ver abajo). Con todos los multiplicadores a 0,
 Tiñe de rojo lo que está delante del enfoque y de azul lo de detrás (más intenso cuanto más desenfocado), de verde los
 modelos, dibuja una cruz en el centro y un cuadro en el punto enfocado (verde si es un modelo, blanco si es el centro).
 Útil para ver qué está enfocando y por qué.
+
+## Configurador
+
+`DCS-Depth-of-Field-Configurador.html` (en el zip, junto a este LEEME) se abre con cualquier navegador y no necesita
+internet:
+
+- **Pestaña Ajustes:** todo `LensDOF.cfg`, con una explicación de cada opción.
+- **Pestaña Perfiles de lente:** cambiar, duplicar, crear, renombrar y borrar perfiles, con una vista previa de la
+  forma del bokeh, el viñeteo y los destellos. La vista previa tiene un control del número f para ver cómo cambia el
+  carácter al cerrar el diafragma.
+
+Abre tus archivos de `Saved Games\DCS\Scripts\LensDOF\` con *Abrir archivos…* o arrastrándolos a la página. Sin
+abrir nada, empiezas con los del paquete. Cambia lo que quieras: un punto ámbar marca lo que es distinto de lo que
+abriste. Pulsa *Descargar* y pon el archivo en esa carpeta. En DCS, **Ctrl+Mayús+F10** lo relee sin reiniciar. Los
+comentarios de tus archivos se conservan.
 
 ## Ajustes
 

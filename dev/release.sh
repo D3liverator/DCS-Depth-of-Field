@@ -5,6 +5,7 @@
 #     README.txt           descripcion que muestra OvGME (es/README.txt, solo ASCII y CRLF)
 #     VERSION.txt          version que muestra OvGME (de VERSION)
 #     LEEME.md             instrucciones completas
+#     DCS-Depth-of-Field-Configurador.html  configurador (generado por dev/configurador/construir.py)
 #     DCS-Depth-of-Field/  espejo de Saved Games\DCS (es/DCS-Depth-of-Field: Scripts\Hooks y Scripts\LensDOF)
 # El zip y la carpeta se tienen que llamar igual (regla de OvGME); dev/ovgme.py lo comprueba.
 # La DLL no se compila aqui (hace falta MinGW): se compila con dev/native/build.sh y se versiona en es/; la prueba
@@ -41,9 +42,10 @@ mkdir -p dist; rm -rf dist/pkg "dist/$N.zip"
 mkdir -p dist/pkg
 cp -r "es/$N" "dist/pkg/$N"
 find "dist/pkg/$N" -name '.gitkeep' -delete
-cp es/README.txt es/LEEME.md dist/pkg/
+python3 dev/configurador/construir.py --comprobar
+cp es/README.txt es/LEEME.md es/DCS-Depth-of-Field-Configurador.html dist/pkg/
 printf '%s' "$V" > dist/pkg/VERSION.txt
-(cd dist/pkg && zip -q -r -X "../$N.zip" README.txt VERSION.txt LEEME.md "$N")
+(cd dist/pkg && zip -q -r -X "../$N.zip" README.txt VERSION.txt LEEME.md DCS-Depth-of-Field-Configurador.html "$N")
 rm -rf dist/pkg
 python3 dev/ovgme.py "dist/$N.zip" "$V"
 echo "listo: dist/$N.zip"

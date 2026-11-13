@@ -1,4 +1,4 @@
-DCS-Depth-of-Field v0.4.0 - Deliverator
+DCS-Depth-of-Field v0.5.0 - Deliverator
 
 Profundidad de campo de camara de verdad para DCS World, tambien en la vista libre (F11):
 enfoca solo al avion mas proximo al centro de la imagen y desenfoca el fondo y lo de delante
@@ -25,4 +25,5 @@ camara y se maneja desde Touch Portal.
 
 Registro en Logs\LensDOF.log. Para quitarlo del todo sin OvGME: crea un archivo
 Scripts\LensDOF\LensDOF.off.
-Instrucciones completas en LEEME.md (dentro del zip).
+Para cambiar ajustes y perfiles: DCS-Depth-of-Field-Configurador.html (en el zip; se abre
+con el navegador). Instrucciones completas en LEEME.md (dentro del zip).

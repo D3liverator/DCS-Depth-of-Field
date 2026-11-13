@@ -2,7 +2,7 @@
 """Comprueba que un zip es un Mod-Archive valido de OvGME (mismas reglas que en DCS-Smoke-Mod).
 
 - Hay una carpeta contenedora con el mismo nombre que el zip (sin .zip), con entrada de directorio propia.
-- En la raiz del zip solo hay esa carpeta y README.txt, VERSION.txt y LEEME.md.
+- En la raiz del zip solo hay esa carpeta y README.txt, VERSION.txt, LEEME.md y el configurador.
 - README.txt (descripcion) es ASCII puro con CRLF y su primera linea lleva la version.
 - VERSION.txt es solo numeros separados por puntos (hasta tres) y coincide con la version esperada.
 - La carpeta es un espejo de Saved Games\\DCS: solo Scripts/ (Hooks/LensDOF-hook.lua y LensDOF/ con dll, hlsl y cfg).
@@ -30,7 +30,7 @@ nombres = z.namelist()
 
 ok((nombre + '/') in nombres, 'carpeta contenedora "%s/" con entrada de directorio (= nombre del zip)' % nombre)
 raiz = sorted({n.split('/')[0] + ('/' if '/' in n else '') for n in nombres})
-ok(raiz == sorted(['LEEME.md', 'README.txt', 'VERSION.txt', nombre + '/']), 'raiz del zip: %s' % raiz)
+ok(raiz == sorted(['LEEME.md', 'README.txt', 'VERSION.txt', 'DCS-Depth-of-Field-Configurador.html', nombre + '/']), 'raiz del zip: %s' % raiz)
 
 try:
     r = z.read('README.txt')

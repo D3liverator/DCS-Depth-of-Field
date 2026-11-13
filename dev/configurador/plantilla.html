@@ -1,0 +1,575 @@
+<!doctype html>
+<!-- DCS-Depth-of-Field configurador - Hecho por Deliverator. Se puede redistribuir citando la autoria; no se permite su uso comercial sin contacto previo con el autor. -->
+<!-- GENERADO por dev/configurador/construir.py a partir de dev/configurador/plantilla.html, esquema.py y los .cfg del paquete. No editar a mano. -->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>DCS-Depth-of-Field · Configurador</title>
+<style>
+:root{
+  --bg:#E9EAEC; --surface:#F5F5F6; --sunk:#DCDEE2; --ink:#16181D; --muted:#555B66;
+  --line:#BCC0C8; --line2:#D5D8DD; --accent:#7A3FB0; --on-accent:#fff; --accent-soft:#E6DAF2;
+  --amber:#8A5000; --amber-fill:#E2A11B; --amber-soft:#F3E3BF; --ok:#1B7348; --danger:#A3262A;
+  --fh:Bahnschrift,"DIN Alternate","DIN 1451 Std","Roboto Condensed","Arial Narrow","Franklin Gothic Medium","Segoe UI",system-ui,sans-serif;
+  --fb:system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --fm:ui-monospace,"Cascadia Mono",Consolas,"DejaVu Sans Mono",monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#111216; --surface:#1A1C22; --sunk:#0C0D10; --ink:#E6E7EA; --muted:#A1A6B0;
+    --line:#363A44; --line2:#272A31; --accent:#C9A2F0; --on-accent:#16101C; --accent-soft:#33264A;
+    --amber:#F0B340; --amber-fill:#E2A11B; --amber-soft:#3A2D0E; --ok:#5CCB92; --danger:#F07A7E;
+  }
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 var(--fb);overflow-x:hidden}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+.top{background:var(--surface);border-bottom:2px solid var(--ink)}
+.toprow{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;padding:12px 16px;max-width:1280px;margin:0 auto}
+.brand{display:flex;align-items:center;gap:10px;margin:0;font:700 22px/1 var(--fh);letter-spacing:.01em}
+.brand svg{width:30px;height:30px;color:var(--accent);flex:none}
+.brand small{font:400 13px/1.2 var(--fb);color:var(--muted);display:block;margin-top:3px}
+.spacer{flex:1}
+.actions{display:flex;gap:6px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:5px 12px;border:1px solid var(--line);background:var(--bg);border-radius:5px;cursor:pointer;font-size:14px;font-weight:500;white-space:nowrap}
+.btn:hover{border-color:var(--ink)}
+.btn svg{width:16px;height:16px;flex:none}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:650}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.sm{min-height:28px;padding:2px 9px;font-size:13px}
+.btn.danger{color:var(--danger)}
+.tabs{max-width:1280px;margin:0 auto;padding:0 16px;display:flex;gap:2px}
+.tabs button{border:0;background:none;padding:11px 14px 9px;font:600 15px/1.2 var(--fh);color:var(--muted);border-bottom:3px solid transparent;cursor:pointer}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent)}
+.tabs .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber-fill);margin-left:6px;vertical-align:middle}
+.shell{max-width:1280px;margin:0 auto;padding:18px 16px 60px;display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+@media (min-width:1100px){.shell{grid-template-columns:minmax(0,1fr) 330px}}
+section.card{background:var(--surface);border:1px solid var(--line2);border-radius:8px;padding:16px 18px 6px;margin:0 0 18px}
+section.card h2{font:700 19px/1.2 var(--fh);margin:0 0 2px}
+.note{color:var(--muted);font-size:13.5px;margin:0 0 10px;max-width:76ch}
+.row{display:grid;grid-template-columns:minmax(0,1fr);gap:6px 18px;padding:11px 0;border-top:1px solid var(--line2)}
+@media (min-width:640px){.row{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}}
+.row.changed .lbl b::after{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber-fill);margin-left:7px;vertical-align:middle}
+.lbl b{font-weight:650}
+.lbl p{margin:2px 0 0;color:var(--muted);font-size:13px}
+.lbl code{font:12px var(--fm);color:var(--muted);display:block;margin-top:2px}
+.ctl{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ctl input[type=range]{flex:1 1 160px;min-width:120px;accent-color:var(--accent)}
+.ctl input[type=number]{width:92px;padding:4px 6px;border:1px solid var(--line);border-radius:4px;background:var(--bg);font:14px var(--fm)}
+.ctl select,.ctl input[type=text]{padding:5px 8px;border:1px solid var(--line);border-radius:4px;background:var(--bg);min-width:220px}
+.ctl input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}
+.def{font-size:12.5px;color:var(--muted);flex-basis:100%}
+.plist{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px}
+.plist button{border:1px solid var(--line);background:var(--bg);border-radius:99px;padding:4px 12px;cursor:pointer;font-size:14px}
+.plist button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:650}
+.ptools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 10px}
+.side{position:relative}
+@media (min-width:1100px){#boxPrev{position:sticky;top:14px;z-index:2}}
+.box{background:var(--surface);border:1px solid var(--line2);border-radius:8px;padding:14px 16px;font-size:13.5px;margin-bottom:14px}
+.box h3{font:700 16px/1.2 var(--fh);margin:0 0 8px}
+.box ol{padding-left:18px;margin:6px 0}
+.box li{margin:4px 0}
+.box code{font:12px var(--fm);background:var(--sunk);padding:0 3px;border-radius:3px;word-break:break-all}
+canvas#prev{width:100%;height:auto;border-radius:6px;display:block;background:#000}
+.prevctl{display:grid;grid-template-columns:auto 1fr auto;gap:4px 8px;align-items:center;margin-top:8px;font-size:13px}
+.prevctl input{accent-color:var(--accent)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:6px;font-size:14px;z-index:60;max-width:90vw}
+.drop{position:fixed;inset:0;background:color-mix(in srgb,var(--accent) 25%,transparent);border:4px dashed var(--accent);z-index:80;display:flex;align-items:center;justify-content:center;font:700 22px var(--fh)}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="toprow">
+    <h1 class="brand">
+      <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="16" cy="16" r="12"/><path d="M16 4l5 10M28 16l-11 1M22 26l-6-9M8 25l6-10M5 11l11 4"/></svg>
+      <span>DCS-Depth-of-Field · Configurador<small>Ajustes y perfiles de lente de LensDOF (mod v__VERSION__)</small></span>
+    </h1>
+    <div class="spacer"></div>
+    <div class="actions">
+      <button class="btn" type="button" id="btnAbrir"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 4h4l1.5 1.5H14V13H2z"/></svg>Abrir archivos…</button>
+      <button class="btn primary" type="button" id="btnDescargar"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span>Descargar</span></button>
+    </div>
+    <input type="file" id="archivo" accept=".cfg,.txt" multiple hidden>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" id="tabAj" aria-selected="true" type="button">Ajustes <small>(LensDOF.cfg)</small><span class="dot" id="dotAj" hidden></span></button>
+    <button role="tab" id="tabPf" aria-selected="false" type="button">Perfiles de lente <small>(LensDOF_perfiles.cfg)</small><span class="dot" id="dotPf" hidden></span></button>
+  </nav>
+</header>
+
+<div class="shell">
+  <main>
+    <div id="panelAj"></div>
+    <div id="panelPf" hidden>
+      <section class="card">
+        <h2>Perfiles</h2>
+        <p class="note">El perfil da el <b>carácter</b> del desenfoque, como cambiar de objetivo; cuánto desenfoca lo deciden el FOV, el número f y las distancias.</p>
+        <div class="plist" id="plist"></div>
+        <div class="ptools">
+          <button class="btn sm" type="button" id="pNuevo">Nuevo</button>
+          <button class="btn sm" type="button" id="pDup">Duplicar</button>
+          <label class="ctl">Nombre <input type="text" id="pNombre" maxlength="40"></label>
+          <button class="btn sm danger" type="button" id="pBorrar">Borrar</button>
+        </div>
+        <div class="ctl"><label>Descripción <input type="text" id="pDesc" maxlength="110" style="min-width:min(520px,70vw)"></label></div>
+      </section>
+      <div id="pform"></div>
+    </div>
+  </main>
+  <aside class="side">
+    <div class="box" id="boxPrev" hidden>
+      <h3>Vista previa aproximada</h3>
+      <canvas id="prev" width="480" height="270"></canvas>
+      <div class="prevctl">
+        <span>f/</span><input type="range" id="prevF" min="0" max="100" value="0"><b id="prevFv"></b>
+        <span>Tamaño</span><input type="range" id="prevR" min="8" max="60" value="30"><b id="prevRv"></b>
+      </div>
+      <p class="note" style="margin-top:8px">Luces lejanas desenfocadas (fila de abajo: delante del enfoque), con la forma del perfil, el viñeteo y los destellos de una luz fuerte. <span id="prevBreath"></span></p>
+    </div>
+    <div class="box">
+      <h3>Cómo se usa</h3>
+      <ol>
+        <li>Abre tus archivos de <code>Saved Games\DCS\Scripts\LensDOF\</code> (o arrástralos aquí). Sin abrir nada, empiezas con los del paquete.</li>
+        <li>Cambia lo que quieras. El punto ámbar marca lo distinto de lo que abriste.</li>
+        <li><b>Descargar</b> baja el archivo de la pestaña abierta: <code>LensDOF.cfg</code> o <code>LensDOF_perfiles.cfg</code>. Ponlo en esa carpeta.</li>
+        <li>En DCS, <b>Ctrl+Mayús+F10</b> lo relee sin reiniciar.</li>
+      </ol>
+      <p class="note">Los comentarios de tus archivos se conservan. Los nombres de los perfiles, sin acentos (DCS los lee en ASCII).</p>
+    </div>
+  </aside>
+</div>
+<div class="toast" id="toast" hidden></div>
+<div class="drop" id="drop" hidden>Suelta LensDOF.cfg o LensDOF_perfiles.cfg</div>
+
+<script id="nucleo">
+// Logica sin interfaz (la prueba dev/tests/t_configurador.py la ejecuta en Node).
+var NUC = (function () {
+  function lines(t) { return String(t).replace(/\r\n/g, '\n').split('\n'); }
+  var KV = /^(\s*)([A-Za-z_]\w*)(\s*=\s*)(.*)$/;
+  function splitVal(rest) {
+    var i = rest.search(/[;#]/);
+    var v = i < 0 ? rest : rest.slice(0, i), c = i < 0 ? '' : rest.slice(i);
+    var raw = v.replace(/\s+$/, '');
+    return { raw: raw, gap: v.slice(raw.length), comment: c };
+  }
+  // LensDOF.cfg: valores en texto (raw) por clave
+  function parseCfg(text) {
+    var vals = {};
+    lines(text).forEach(function (ln) {
+      var m = KV.exec(ln); if (!m) return;
+      vals[m[2]] = splitVal(m[4]).raw;
+    });
+    return vals;
+  }
+  function rebuild(m, newRaw) {
+    var sv = splitVal(m[4]);
+    if (sv.raw === newRaw) return null;
+    var gap = sv.comment ? Array(Math.max(1, sv.raw.length + sv.gap.length - newRaw.length) + 1).join(' ') : '';
+    return m[1] + m[2] + m[3] + newRaw + gap + sv.comment;
+  }
+  // escribe vals sobre el texto (conserva comentarios y columnas); las claves que no esten se anaden al final
+  function writeCfg(text, vals) {
+    var ls = lines(text), seen = {};
+    ls = ls.map(function (ln) {
+      var m = KV.exec(ln); if (!m) return ln;
+      seen[m[2]] = true;
+      if (!(m[2] in vals)) return ln;
+      var r = rebuild(m, String(vals[m[2]]));
+      return r === null ? ln : r;
+    });
+    var extra = Object.keys(vals).filter(function (k) { return !seen[k]; });
+    if (extra.length) {
+      while (ls.length && ls[ls.length - 1] === '') ls.pop();
+      extra.forEach(function (k) { ls.push(k + ' = ' + vals[k]); });
+      ls.push('');
+    }
+    return ls.join('\r\n');
+  }
+  // LensDOF_perfiles.cfg: cabecera + secciones; cada linea se guarda tal cual para no cambiar lo que no se toca
+  function parseProfiles(text) {
+    var res = { header: [], list: [] }, cur = null;
+    lines(text).forEach(function (ln) {
+      var s = /^\s*\[([^\]]+)\]\s*$/.exec(ln);
+      if (s) { cur = { name: s[1], lines: [] }; res.list.push(cur); return; }
+      if (!cur) { res.header.push(ln); return; }
+      var m = KV.exec(ln.replace(/[;#].*$/, '')) && KV.exec(ln);
+      if (m) cur.lines.push({ k: m[2], raw: splitVal(m[4]).raw, text: ln });
+      else cur.lines.push({ text: ln });
+    });
+    return res;
+  }
+  function pad(k) { return (k + '          ').slice(0, Math.max(10, k.length)); }
+  function profGet(p, k) {
+    for (var i = p.lines.length - 1; i >= 0; i--) if (p.lines[i].k === k) return p.lines[i].raw;
+    return undefined;
+  }
+  function profSet(p, k, raw) {
+    raw = String(raw);
+    for (var i = p.lines.length - 1; i >= 0; i--) {
+      if (p.lines[i].k === k) {
+        if (p.lines[i].raw !== raw) { var m = KV.exec(p.lines[i].text); p.lines[i].raw = raw; p.lines[i].text = rebuild(m, raw) || p.lines[i].text; }
+        return;
+      }
+    }
+    var last = -1;
+    p.lines.forEach(function (l, j) { if (l.k || (l.text && /^\s*[;#]/.test(l.text))) last = j; });
+    p.lines.splice(last + 1, 0, { k: k, raw: raw, text: pad(k) + ' = ' + raw });
+  }
+  function profDesc(p) {
+    for (var i = 0; i < p.lines.length; i++) { if (p.lines[i].k) break; var m = /^\s*;\s?(.*)$/.exec(p.lines[i].text || ''); if (m) return m[1]; }
+    return '';
+  }
+  function profSetDesc(p, d) {
+    d = asciiText(d);
+    for (var i = 0; i < p.lines.length; i++) {
+      if (p.lines[i].k) break;
+      if (/^\s*;/.test(p.lines[i].text || '')) { if (d) p.lines[i].text = '; ' + d; else p.lines.splice(i, 1); return; }
+    }
+    if (d) p.lines.unshift({ text: '; ' + d });
+  }
+  function writeProfiles(pf) {
+    var out = pf.header.slice();
+    pf.list.forEach(function (p, i) {
+      if (out.length && out[out.length - 1] !== '') out.push('');
+      out.push('[' + p.name + ']');
+      p.lines.forEach(function (l) { out.push(l.text); });
+    });
+    while (out.length && out[out.length - 1] === '') out.pop();
+    out.push('');
+    return out.join('\r\n');
+  }
+  // texto ASCII (DCS lee los .cfg en ASCII): quita acentos y caracteres raros
+  function asciiText(s) {
+    return String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7e]/g, '').replace(/[;#]/g, '');
+  }
+  function asciiName(s) { return asciiText(s).replace(/[\[\]=]/g, '').trim(); }
+  function fmt(v, step) {
+    var d = step >= 1 ? 0 : Math.min(6, Math.ceil(-Math.log10(step) - 1e-9));
+    var s = Number(v).toFixed(d);
+    if (s.indexOf('.') >= 0) s = s.replace(/0+$/, '').replace(/\.$/, '');
+    return s === '-0' ? '0' : s;
+  }
+  function clamp(x, a, b) { return Math.min(Math.max(x, a), b); }
+  // lo mismo que profParams() de lensdof.c (y params() del simulador)
+  function lensParams(pv, fnum) {
+    var f = Math.max(fnum, pv.fopen), st = Math.max(0, Math.log2(f / pv.fopen));
+    var sat1 = clamp(1 - st, 0, 1), rimK = 1 - 0.25 * Math.min(st, 3);
+    return { f: f, blades: pv.blades, rot: pv.rotation * Math.PI / 180,
+      round: pv.roundness + (1 - pv.roundness) * pv.open_round * sat1, squeeze: pv.squeeze,
+      rimF: pv.rim_front * rimK, rimB: pv.rim_back * rimK, cat: pv.cateye * clamp(1 - st / 2.5, 0, 1), field: pv.field,
+      ca: pv.ca * clamp(1 - st / 3, 0, 1), high: pv.highlight, glow: pv.glow * clamp(1 - st / 1.5, 0, 1),
+      vig: pv.vignette * clamp(1 - st / 3, 0, 1), caLat: pv.ca_lat, ghosts: pv.ghosts, streak: pv.streak, streakLen: pv.streak_len,
+      breath: pv.breathing };
+  }
+  // copia de shapeR() del hlsl: radio relativo del disco en la direccion (dx, dy), luz en la posicion (spx, spy)
+  function shapeR(dx, dy, spx, spy, L) {
+    var ex = dx * L.squeeze, ey = dy, le = Math.sqrt(ex * ex + ey * ey), edx = ex / le, edy = ey / le, r = 1;
+    if (L.blades >= 3) {
+      var seg = 2 * Math.PI / L.blades, th = Math.atan2(edy, edx) - L.rot;
+      var m = th - seg * Math.floor(th / seg) - seg * 0.5;
+      var poly = Math.cos(seg * 0.5) / Math.cos(m);
+      r = poly + (1 - poly) * L.round;
+    }
+    r = r / Math.max(le, 1);
+    if (L.cat > 0) {
+      var c2x = -spx * L.cat, c2y = -spy * L.cat, b = dx * c2x + dy * c2y, q = b * b - (c2x * c2x + c2y * c2y) + 1;
+      r = Math.min(r, Math.max(b + Math.sqrt(Math.max(q, 0)), 0));
+    }
+    return r;
+  }
+  return { parseCfg: parseCfg, writeCfg: writeCfg, parseProfiles: parseProfiles, writeProfiles: writeProfiles,
+    profGet: profGet, profSet: profSet, profDesc: profDesc, profSetDesc: profSetDesc, asciiName: asciiName, asciiText: asciiText,
+    fmt: fmt, lensParams: lensParams, shapeR: shapeR, clamp: clamp };
+})();
+if (typeof module !== 'undefined') module.exports = NUC;
+</script>
+
+<script>
+var ESQ = __ESQUEMA__;
+var PKG_CFG = __CFG__;
+var PKG_PERF = __PERFILES__;
+var $ = function (id) { return document.getElementById(id); };
+var S = {
+  cfgBase: PKG_CFG, cfgOrig: NUC.parseCfg(PKG_CFG), cfg: NUC.parseCfg(PKG_CFG),
+  perfOrigText: PKG_PERF, perf: NUC.parseProfiles(PKG_PERF), sel: 0, tab: 'aj'
+};
+var ITEM_AJ = {}, ITEM_PF = {};
+ESQ.ajustes.forEach(function (s) { s[2].forEach(function (it) { ITEM_AJ[it.k] = it; }); });
+ESQ.perfiles.forEach(function (s) { s[1].forEach(function (it) { ITEM_PF[it.k] = it; }); });
+
+function toast(msg) {
+  var t = $('toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.h); toast.h = setTimeout(function () { t.hidden = true; }, 2600);
+}
+function el(tag, attrs, kids) {
+  var e = document.createElement(tag);
+  for (var a in (attrs || {})) { if (a === 'text') e.textContent = attrs[a]; else if (a === 'html') e.innerHTML = attrs[a]; else e.setAttribute(a, attrs[a]); }
+  (kids || []).forEach(function (k) { if (k) e.appendChild(k); });
+  return e;
+}
+function num(raw, def) { var x = parseFloat(raw); return isFinite(x) ? x : def; }
+
+// control de un ajuste: get() devuelve el texto actual, set(texto) lo cambia; onchange(texto)
+function control(it, raw, orig, onchange, profNames) {
+  var row = el('div', { class: 'row', 'data-k': it.k });
+  var lbl = el('div', { class: 'lbl' }, [el('b', { text: it.label }), it.desc ? el('p', { text: it.desc }) : null, el('code', { text: it.k })]);
+  var ctl = el('div', { class: 'ctl' });
+  var mark = function (v) { row.classList.toggle('changed', orig !== undefined && String(v) !== String(orig)); };
+  if (it.t === 'num' || it.t === 'int') {
+    var step = it.step || 1;
+    var r = el('input', { type: 'range', min: it.min, max: it.max, step: step, 'aria-label': it.label });
+    var n = el('input', { type: 'number', min: it.min, max: it.max, step: step, 'aria-label': it.label });
+    var put = function (v, from) {
+      var x = NUC.clamp(num(v, it.min), it.min, it.max);
+      if (it.t === 'int') x = Math.round(x);
+      var s = NUC.fmt(x, step);
+      if (from !== r) r.value = x; if (from !== n) n.value = s;
+      mark(s); onchange(s);
+    };
+    r.addEventListener('input', function () { put(r.value, r); });
+    n.addEventListener('change', function () { put(n.value, n); });
+    r.value = num(raw, it.min); n.value = raw === undefined ? '' : raw;
+    ctl.appendChild(r); ctl.appendChild(n);
+  } else if (it.t === 'bool') {
+    var c = el('input', { type: 'checkbox', 'aria-label': it.label });
+    c.checked = num(raw, 0) !== 0;
+    c.addEventListener('change', function () { var s = c.checked ? '1' : '0'; mark(s); onchange(s); });
+    ctl.appendChild(c); ctl.appendChild(el('span', { text: 'activado' }));
+  } else if (it.t === 'choice' || it.t === 'profile') {
+    var sel = el('select', { 'aria-label': it.label });
+    var opts = it.t === 'choice' ? it.opts : (profNames || []).map(function (p) { return [p, p]; });
+    var found = false;
+    opts.forEach(function (o) { var op = el('option', { value: String(o[0]), text: o[1] }); if (String(o[0]) === String(raw)) found = true; sel.appendChild(op); });
+    if (!found && raw !== undefined) sel.appendChild(el('option', { value: raw, text: raw + ' (no existe)' }));
+    sel.value = raw === undefined ? '' : String(raw);
+    sel.addEventListener('change', function () { mark(sel.value); onchange(sel.value); });
+    ctl.appendChild(sel);
+  }
+  if (orig !== undefined) ctl.appendChild(el('span', { class: 'def', text: 'En el archivo abierto: ' + orig }));
+  mark(raw);
+  row.appendChild(lbl); row.appendChild(ctl);
+  return row;
+}
+
+function profNames() { return S.perf.list.map(function (p) { return p.name; }); }
+
+function renderAj() {
+  var host = $('panelAj'); host.innerHTML = '';
+  ESQ.ajustes.forEach(function (s) {
+    var card = el('section', { class: 'card' }, [el('h2', { text: s[0] }), el('p', { class: 'note', text: s[1] })]);
+    s[2].forEach(function (it) {
+      card.appendChild(control(it, S.cfg[it.k], S.cfgOrig[it.k], function (v) { S.cfg[it.k] = v; dirty(); }, profNames()));
+    });
+    host.appendChild(card);
+  });
+}
+
+function profVals(p) {
+  var v = {};
+  Object.keys(ESQ.perfilDef).forEach(function (k) { v[k] = num(NUC.profGet(p, k), ESQ.perfilDef[k]); });
+  return v;
+}
+
+function renderList() {
+  var pl = $('plist'); pl.innerHTML = '';
+  S.perf.list.forEach(function (p, i) {
+    var b = el('button', { type: 'button', 'aria-pressed': String(i === S.sel), text: p.name });
+    b.addEventListener('click', function () { S.sel = i; renderPf(); });
+    pl.appendChild(b);
+  });
+}
+function renderPf() {
+  renderList();
+  var p = S.perf.list[S.sel];
+  $('pNombre').value = p ? p.name : '';
+  $('pDesc').value = p ? NUC.profDesc(p) : '';
+  var host = $('pform'); host.innerHTML = '';
+  if (!p) return;
+  var orig = S.perfOrig ? S.perfOrig[p.name] : undefined;
+  ESQ.perfiles.forEach(function (s) {
+    var card = el('section', { class: 'card' }, [el('h2', { text: s[0] })]);
+    s[1].forEach(function (it) {
+      var raw = NUC.profGet(p, it.k);
+      var o = orig ? (orig[it.k] !== undefined ? orig[it.k] : NUC.fmt(ESQ.perfilDef[it.k], it.step || 1)) : undefined;
+      card.appendChild(control(it, raw !== undefined ? raw : NUC.fmt(ESQ.perfilDef[it.k], it.step || 1), o,
+        function (v) { NUC.profSet(p, it.k, v); dirty(); drawPrev(); }));
+    });
+    host.appendChild(card);
+  });
+  setupPrevF();
+  drawPrev();
+}
+
+function snapshotPerfOrig() {
+  S.perfOrig = {};
+  NUC.parseProfiles(S.perfOrigText).list.forEach(function (p) {
+    var o = {}; p.lines.forEach(function (l) { if (l.k) o[l.k] = l.raw; }); S.perfOrig[p.name] = o;
+  });
+}
+
+function dirty() {
+  var aj = NUC.writeCfg(S.cfgBase, S.cfg) !== NUC.writeCfg(S.cfgBase, S.cfgOrig);
+  var pf = NUC.writeProfiles(S.perf) !== NUC.writeProfiles(NUC.parseProfiles(S.perfOrigText));
+  $('dotAj').hidden = !aj; $('dotPf').hidden = !pf;
+}
+
+function setTab(t) {
+  S.tab = t;
+  $('tabAj').setAttribute('aria-selected', String(t === 'aj')); $('tabPf').setAttribute('aria-selected', String(t === 'pf'));
+  $('panelAj').hidden = t !== 'aj'; $('panelPf').hidden = t !== 'pf'; $('boxPrev').hidden = t !== 'pf';
+  $('btnDescargar').querySelector('span').textContent = t === 'aj' ? 'Descargar LensDOF.cfg' : 'Descargar LensDOF_perfiles.cfg';
+  if (t === 'aj') renderAj(); else renderPf();
+}
+
+function download(name, text) {
+  var a = el('a', { download: name, href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })) });
+  document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  toast('Descargado ' + name + ': ponlo en Saved Games\\DCS\\Scripts\\LensDOF\\ y pulsa Ctrl+Mayús+F10 en DCS');
+}
+
+function loadText(name, text) {
+  var isPerf = /perfil/i.test(name) || /^\s*\[[^\]]+\]\s*$/m.test(text);
+  if (isPerf) {
+    S.perfOrigText = text; S.perf = NUC.parseProfiles(text); S.sel = 0; snapshotPerfOrig();
+    if (!S.perf.list.length) toast('Ese archivo no tiene perfiles ([Nombre])');
+    else toast('Abierto ' + name + ': ' + S.perf.list.length + ' perfiles');
+    setTab('pf');
+  } else {
+    S.cfgBase = text; S.cfgOrig = NUC.parseCfg(text); S.cfg = NUC.parseCfg(text);
+    toast('Abierto ' + name);
+    setTab('aj');
+  }
+  dirty();
+}
+function readFiles(files) {
+  Array.prototype.forEach.call(files, function (f) {
+    var r = new FileReader(); r.onload = function () { loadText(f.name, String(r.result)); }; r.readAsText(f);
+  });
+}
+
+// ----- perfiles: nuevo, duplicar, nombre, descripcion, borrar
+function uniqueName(base) {
+  var names = profNames().map(function (n) { return n.toLowerCase(); }), n = base, i = 2;
+  while (names.indexOf(n.toLowerCase()) >= 0) n = base + ' ' + (i++);
+  return n;
+}
+function addProfile(p) { S.perf.list.push(p); S.sel = S.perf.list.length - 1; renderPf(); dirty(); }
+function wireProfiles() {
+  $('pNuevo').addEventListener('click', function () {
+    var p = { name: uniqueName('Nuevo'), lines: [{ text: '; perfil nuevo' }] };
+    ESQ.perfiles.forEach(function (s) { s[1].forEach(function (it) { NUC.profSet(p, it.k, NUC.fmt(ESQ.perfilDef[it.k], it.step || 1)); }); });
+    p.lines.push({ text: '' });
+    addProfile(p);
+  });
+  $('pDup').addEventListener('click', function () {
+    var src = S.perf.list[S.sel]; if (!src) return;
+    addProfile({ name: uniqueName(src.name + ' copia'), lines: JSON.parse(JSON.stringify(src.lines)) });
+  });
+  $('pNombre').addEventListener('change', function () {
+    var p = S.perf.list[S.sel]; if (!p) return;
+    var n = NUC.asciiName($('pNombre').value);
+    if (!n) { $('pNombre').value = p.name; return; }
+    if (n.toLowerCase() !== p.name.toLowerCase()) n = uniqueName(n);
+    if (S.cfg.profile === p.name) S.cfg.profile = n;   // LensDOF.cfg sigue apuntando al mismo perfil
+    p.name = n; $('pNombre').value = n; renderList(); dirty();
+  });
+  $('pDesc').addEventListener('change', function () { var p = S.perf.list[S.sel]; if (p) { NUC.profSetDesc(p, $('pDesc').value); dirty(); } });
+  $('pBorrar').addEventListener('click', function () {
+    if (S.perf.list.length <= 1) { toast('Tiene que quedar al menos un perfil'); return; }
+    var p = S.perf.list[S.sel];
+    if (!confirm('¿Borrar el perfil «' + p.name + '»?')) return;
+    S.perf.list.splice(S.sel, 1); S.sel = Math.max(0, S.sel - 1); renderPf(); dirty();
+  });
+}
+
+// ----- vista previa aproximada (la forma es la del shader; la cantidad de luz y los destellos, aproximados)
+var STOPS = [0.95, 1, 1.2, 1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11, 16];
+function prevStops() {
+  var p = S.perf.list[S.sel]; if (!p) return [2];
+  var fo = profVals(p).fopen;
+  return [fo].concat(STOPS.filter(function (s) { return s > fo * 1.03; }));
+}
+function setupPrevF() {
+  var st = prevStops(), r = $('prevF');
+  r.max = String(st.length - 1); if (+r.value > st.length - 1) r.value = '0';
+}
+function drawPrev() {
+  var p = S.perf.list[S.sel]; if (!p) return;
+  var cv = $('prev'), ctx = cv.getContext('2d'), W = cv.width, H = cv.height;
+  var st = prevStops(), f = st[+$('prevF').value] || st[0];
+  var L = NUC.lensParams(profVals(p), f);
+  var R0 = +$('prevR').value * (2 / L.f);
+  $('prevFv').textContent = NUC.fmt(L.f, 0.1); $('prevRv').textContent = Math.round(R0) + ' px';
+  $('prevBreath').textContent = L.breath ? ('Respiración: la imagen se amplía un ' + NUC.fmt(L.breath, 0.1) + ' % enfocando cerca.') : '';
+  var img = ctx.createImageData(W, H), d = img.data, acc = new Float32Array(W * H * 3);
+  var aspect = W / H, nrm = Math.sqrt(aspect * aspect + 1);
+  function sp(x, y) { return [((x / W) * 2 - 1) * aspect / nrm, ((y / H) * 2 - 1) / nrm]; }
+  var lights = [];
+  for (var gy = 0; gy < 3; gy++) for (var gx = 0; gx < 5; gx++)
+    lights.push({ x: (gx + 0.5) * W / 5, y: (gy + 0.5) * H / 3, front: gy === 2, c: gy === 2 ? [1, 0.75, 0.45] : [0.9, 0.9, 1] });
+  lights.forEach(function (l) {
+    var s = sp(l.x, l.y), r2 = s[0] * s[0] + s[1] * s[1];
+    var R = R0 * Math.max(0.2, 1 - (l.front ? -1 : 1) * L.field * r2 * 0.8);
+    var rim = l.front ? L.rimF : L.rimB, sg = l.front ? [1, -1, 1] : [-1, 1, -1];
+    var Rm = R * (1 + L.ca) + 2, x0 = Math.max(0, Math.floor(l.x - Rm)), x1 = Math.min(W - 1, Math.ceil(l.x + Rm));
+    var y0 = Math.max(0, Math.floor(l.y - Rm)), y1 = Math.min(H - 1, Math.ceil(l.y + Rm));
+    var e = 1.4 * (1 + L.high) * 900 / (R * R + 30);
+    for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
+      var dx = x + 0.5 - l.x, dy = y + 0.5 - l.y, r = Math.sqrt(dx * dx + dy * dy);
+      var dir = r > 1e-6 ? [dx / r, dy / r] : [1, 0];
+      var Rs = R * NUC.shapeR(dir[0], dir[1], s[0], s[1], L), rn = r / Math.max(Rs, 1e-3);
+      var t = NUC.clamp((rn - 0.6) / 0.4, 0, 1), base = e * (1 + rim * t * t * (3 - 2 * t) * 2);
+      var o = (y * W + x) * 3;
+      for (var ch = 0; ch < 3; ch++) acc[o + ch] += NUC.clamp(Rs * (1 + L.ca * sg[ch]) - r + 1, 0, 1) * base * l.c[ch] * 0.12;
+    }
+  });
+  // luz fuerte: raya y fantasmas
+  var bx = W * 0.82, by = H * 0.16;
+  for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
+    var o = (y * W + x) * 3, dx = x - bx, dy = y - by;
+    var core = Math.exp(-(dx * dx + dy * dy) / 8) * 6;
+    var stk = L.streak * Math.exp(-Math.abs(dx) / (L.streakLen * W * 0.25)) * Math.exp(-(dy * dy) / 2) * 1.2;
+    acc[o] += core + stk * 0.45; acc[o + 1] += core + stk * 0.65; acc[o + 2] += core + stk;
+    [[-0.6, 0.9, 0.6, 0.3], [-1.2, 0.4, 0.9, 0.6], [0.45, 1.0, 0.5, 0.9], [-2.0, 0.7, 0.4, 1.0]].forEach(function (g) {
+      var gx = W / 2 + (bx - W / 2) * (1 / g[0]), gyy = H / 2 + (by - H / 2) * (1 / g[0]);
+      var rr = 4 + 6 * Math.abs(g[0]), q = ((x - gx) * (x - gx) + (y - gyy) * (y - gyy)) / (rr * rr);
+      if (q < 4) { var w = Math.exp(-q) * L.ghosts * 0.35; acc[o] += w * g[1]; acc[o + 1] += w * g[2]; acc[o + 2] += w * g[3]; }
+    });
+  }
+  for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
+    var s = sp(x, y), r2 = s[0] * s[0] + s[1] * s[1], v = 1 + (Math.pow(NUC.clamp(1 - 0.55 * r2, 0, 1), 2) - 1) * NUC.clamp(L.vig, 0, 1);
+    var o = (y * W + x) * 3, j = (y * W + x) * 4, bg = [0.035, 0.05, 0.08 + 0.05 * (1 - y / H)];
+    for (var ch = 0; ch < 3; ch++) { var c = (acc[o + ch] + bg[ch]) * v; d[j + ch] = Math.round(255 * Math.pow(c / (1 + c), 1 / 2.2)); }
+    d[j + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// ----- arranque
+$('tabAj').addEventListener('click', function () { setTab('aj'); });
+$('tabPf').addEventListener('click', function () { setTab('pf'); });
+$('btnAbrir').addEventListener('click', function () { $('archivo').click(); });
+$('archivo').addEventListener('change', function () { readFiles($('archivo').files); $('archivo').value = ''; });
+$('btnDescargar').addEventListener('click', function () {
+  if (S.tab === 'aj') download('LensDOF.cfg', NUC.writeCfg(S.cfgBase, S.cfg));
+  else download('LensDOF_perfiles.cfg', NUC.writeProfiles(S.perf));
+});
+$('prevF').addEventListener('input', drawPrev);
+$('prevR').addEventListener('input', drawPrev);
+var dragN = 0;
+window.addEventListener('dragenter', function (e) { e.preventDefault(); dragN++; $('drop').hidden = false; });
+window.addEventListener('dragleave', function () { if (--dragN <= 0) { dragN = 0; $('drop').hidden = true; } });
+window.addEventListener('dragover', function (e) { e.preventDefault(); });
+window.addEventListener('drop', function (e) { e.preventDefault(); dragN = 0; $('drop').hidden = true; readFiles(e.dataTransfer.files); });
+wireProfiles();
+snapshotPerfOrig();
+setTab('aj');
+dirty();
+</script>
+</body>
+</html>
