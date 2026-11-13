@@ -43,7 +43,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          Z="dist/DCS-Depth-of-Field_v${V}_ES.zip"
+          Z="dist/DCS-Depth-of-Field.zip"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "DCS-Depth-of-Field v$V" --notes-file notas.md
             if [ "$SOLO_NOTAS" != "true" ]; then gh release upload "$TAG" "$Z" --clobber; fi

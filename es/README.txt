@@ -1,0 +1,21 @@
+DCS-Depth-of-Field v0.1.0 - Deliverator
+
+Profundidad de campo de camara de verdad para DCS World, tambien en la vista libre (F11):
+enfoca solo al avion mas proximo al centro de la imagen y desenfoca el fondo y lo de delante
+segun el FOV (distancia focal) y el numero f, con bokeh. Pensado para grabar airshows.
+Una DLL propia (LensDOF) que se mete justo antes del tone mapping de DCS: no usa ReShade.
+
+INSTALACION (OvGME)
+- Este mod va en Saved Games\DCS, no en la carpeta de instalacion de DCS: usalo en un
+  perfil de OvGME cuyo destino sea Saved Games\DCS (y otro para cada instancia).
+- No renombres el zip: OvGME necesita que se llame igual que la carpeta DCS-Depth-of-Field.
+- No toca la instalacion de DCS: no rompe el Integrity Check.
+
+TECLAS
+- Ctrl+Mayus+F12  encender / apagar el efecto
+- Ctrl+Mayus+F11  modo de depuracion (0 normal, 1 mapa de desenfoque...)
+- Ctrl+Mayus+F10  releer los ajustes (Scripts\LensDOF\LensDOF.cfg) sin reiniciar DCS
+
+Registro en Logs\LensDOF.log. Para quitarlo del todo sin OvGME: crea un archivo
+Scripts\LensDOF\LensDOF.off.
+Instrucciones completas en LEEME.md (dentro del zip).

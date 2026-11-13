@@ -1,3 +1,10 @@
 # Los .cmd y .bat se guardan con finales de línea de Windows (CRLF) tal cual
 *.cmd -text
 *.bat -text
+# Archivos del mod que se abren en Windows: se guardan con CRLF tal cual
+*.hlsl -text
+*.cfg -text
+es/**/*.lua -text
+es/README.txt -text
+# Binarios
+*.dll binary

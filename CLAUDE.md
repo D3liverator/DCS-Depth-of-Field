@@ -1,6 +1,7 @@
 # DCS-Depth-of-Field — instrucciones para Claude
 
-Mod de profundidad de campo para **DCS World** (pendiente de definir). Autor: **Deliverator**.
+Profundidad de campo de cámara para **DCS World**, también en F11, para grabar airshows. Autor: **Deliverator**.
+Es una DLL nativa (**LensDOF**, D3D11) que carga un hook de Lua y que se inserta justo antes del *tone mapping* de DCS.
 El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commits en **español**.
 
 ## Repos relacionados
@@ -11,12 +12,39 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
 
 ## Estructura
 
-- `es/` — **lo que se publica** (el zip de cada Release es esta carpeta).
-  - `LEEME.md` — instrucciones de instalación y uso para el usuario final.
-  - `Saved Games/DCS/` — se copia en la carpeta Saved Games del usuario (`Scripts/`, `Config/`…).
-- `dev/` — fuentes, pruebas y scripts de trabajo (ver `dev/README.md`). No se publica.
+- `es/` — **lo que se publica**. El entregable es **siempre un Mod-Archive de OvGME** (como DCS-Smoke-Mod):
+  `dist/DCS-Depth-of-Field.zip` con `README.txt`, `VERSION.txt`, `LEEME.md` y la carpeta `DCS-Depth-of-Field/` (mismo
+  nombre que el zip). Lo crea `dev/release.sh` y lo valida `dev/ovgme.py`. El destino del perfil de OvGME es
+  **`Saved Games\DCS`** (no la instalación): no rompe el Integrity Check.
+  - `LEEME.md` — instrucciones para el usuario final (raíz del zip).
+  - `README.txt` — descripción que muestra OvGME: **solo ASCII** y **CRLF**; primera línea `DCS-Depth-of-Field vX.Y.Z`.
+  - `DCS-Depth-of-Field/` — espejo de `Saved Games\DCS`: `Scripts/Hooks/LensDOF-hook.lua` (carga la DLL con `require`;
+    en `Scripts/Hooks` **solo** ese .lua: DCS ejecuta cualquier .lua de esa carpeta) y `Scripts/LensDOF/` con
+    `lensdof.dll` (**generada**, se versiona), `lensdof.hlsl` (shaders, compilados por la DLL en tiempo de ejecución) y
+    `LensDOF.cfg` (ajustes; el paquete con `debug = 0`). Los tres en ASCII y CRLF.
+- `dev/native/` — fuentes de la DLL: `lensdof.c` y MinHook (`minhook/`, BSD). `sh dev/native/build.sh` compila con
+  MinGW-w64 (`gcc-mingw-w64-x86-64`), deja la DLL en `es/`, comprueba los shaders con glslang (`glslang-tools`,
+  `check_hlsl.sh`) y guarda el sello de las fuentes (`lensdof.dll.sello`, `sello.py`): `t_paquete.py` falla si la DLL no
+  está compilada con las fuentes actuales. La versión de la DLL es `LENSDOF_VERSION` en `lensdof.c`.
+- `dev/sonda/` — DLL de diagnóstico usada para descubrir el orden de dibujo de DCS (histórico).
+- `dev/` — resto de scripts y pruebas (ver `dev/README.md`). No se publica.
 - `VERSION` — número de la versión actual (`X.Y.Z`).
 - `CHANGELOG.md` — una entrada por versión; es también el texto de las notas de la Release.
+
+## Cómo funciona (DCS 2.9 Stable, D3D11)
+
+- La DLL engancha (MinHook sobre la vtable de un dispositivo de prueba) `Draw`, `OMSetRenderTargets*` y `Present*`. La
+  profundidad de la escena es el DSV D32_S8 de tamaño completo que está puesto mientras RT0 es RGBA16F. El *tone
+  mapping* es el `Draw(3|4)` cuyo PS tiene t0 HDR (RGBA16F, MSAA o no), t4 una Texture3D (LUT) y RT LDR: justo antes se
+  ejecuta `runLens` sobre la imagen HDR.
+- `runLens`: guarda y restaura a mano el estado del contexto (`SwapDeviceContextState` rompía el tone mapping: pantalla
+  negra), resuelve el HDR, y lanza `CS_Focus` → `CS_Down` → `CS_Bokeh` → `CS_Filter` → `PS_Composite` (que descarta lo
+  enfocado para no tocar las muestras MSAA de DCS). Datos de la vista: cbuffer `cPerView` en b7 (copia de
+  `context.hlsl`; `gNearFarFovZoom.z` = FOV horizontal en rad).
+- Stencil de DCS (`common/stencil.hlsl`): bits 3-5 = tipo de superficie (1 = modelo, 5 = cabina, 7 = vacío); vista
+  `X32_TYPELESS_G8X24_UINT`.
+- Estado en la GPU (`uState`): [0] enfoque suavizado, buscado, k, radio; [1] distancias mín./máx., FOV; [2] punto de
+  enfoque y su origen (0 centro, 1 modelo, 2 externo, 3 fijo). Se lee cada 60 aplicaciones para `Logs\LensDOF.log`.
 
 ## Reglas del código
 
@@ -24,6 +52,10 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   acentos ni ñ** (ASCII). Todo lo que toque APIs de DCS va en `pcall`; un fallo del mod nunca debe romper DCS.
 - Comprobar sintaxis: Lua con `texluac -p archivo.lua` (o `luac -p`); Python con `python3 -m py_compile`. `dev/release.sh`
   lo hace.
+- **C de la DLL**: nada debe bloquear ni romper el dibujo de DCS. Cualquier fallo apaga el efecto y lo apunta en el
+  registro; el estado de D3D se deja exactamente como estaba. Los shaders, en ASCII; probarlos con
+  `dev/native/check_hlsl.sh` (no es d3dcompiler: evitar construcciones que glslang acepta y FXC no, p. ej. un `int2`
+  como condición de `?:`).
 
 ## Entorno del usuario
 
@@ -34,10 +66,13 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
 ## Flujo de cada versión
 
 1. Cambios en `es/` y `dev/`.
-2. Subir la versión en `VERSION`, en el título de `es/LEEME.md` (`# DCS-Depth-of-Field vX.Y.Z`) y añadir la entrada
+2. Subir la versión en `VERSION`, en el título de `es/LEEME.md` (`# DCS-Depth-of-Field vX.Y.Z`), en la primera línea de
+   `es/README.txt`, en `LENSDOF_VERSION` de `dev/native/lensdof.c` (y recompilar) y añadir la entrada
    `## vX.Y.Z` en `CHANGELOG.md` (qué cambia, qué reinstalar y qué probar).
 3. `sh dev/release.sh X.Y.Z` (comprueba la versión, la sintaxis, pasa las pruebas y crea
-   `dist/DCS-Depth-of-Field_vX.Y.Z_ES.zip`; `dist/` no se versiona).
+   `dist/DCS-Depth-of-Field.zip`, Mod-Archive de OvGME; `dist/` no se versiona). Si cambió `dev/native/`, antes
+   `sh dev/native/build.sh`, y subir `LENSDOF_VERSION` en `lensdof.c` (lo comprueba `release.sh`). Al mandar el zip por
+   el chat, recordar que no se renombre.
 4. Commit en `main` con mensaje `vX.Y.Z: resumen` y push de la rama. **Desde las sesiones de Claude no se pueden subir tags**
    (git y la API devuelven 403): la versión se publica lanzando el workflow, que crea el tag en el último commit de `main`:
    `gh api --method POST repos/D3liverator/DCS-Depth-of-Field/actions/workflows/release.yml/dispatches -f ref=main -f 'inputs[tag]=vX.Y.Z'`.

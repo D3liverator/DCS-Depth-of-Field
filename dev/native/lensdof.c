@@ -1,0 +1,902 @@
+/*
+ * DCS-Depth-of-Field (LensDOF) - profundidad de campo nativa para DCS World.
+ * Modulo nativo de Lua: lo carga Scripts\Hooks\LensDOF-hook.lua con require('lensdof').
+ *
+ * Funcionamiento:
+ *  - Engancha Direct3D 11 (MinHook): Draw, OMSetRenderTargets(AndUAVs) y Present.
+ *  - Reconoce la profundidad de la escena: la que DCS usa como DSV D32F+stencil a tamano de pantalla mientras dibuja en una
+ *    imagen HDR (RGBA16F).
+ *  - Reconoce el dibujo del tone mapping: pantalla completa (Draw de 3 o 4 vertices) que lee una imagen HDR RGBA16F en t0 y una
+ *    textura 3D (la LUT de color) en t4 y escribe una imagen de 8 o 10 bits.
+ *  - Justo antes de ese dibujo (guardando y devolviendo intacto el estado de Direct3D de DCS) resuelve el MSAA de la
+ *    imagen HDR, calcula el enfoque (suavizado en la GPU), reduce a media resolucion, hace el bokeh y lo mezcla sobre la imagen HDR.
+ *  - Shaders en lensdof.hlsl y ajustes en LensDOF.cfg, junto a la DLL. Ctrl+Mayus+F10 los recarga sin reiniciar DCS.
+ *    Ctrl+Mayus+F11 cambia el modo de depuracion y Ctrl+Mayus+F12 enciende / apaga el efecto.
+ *  - Registro en Logs\LensDOF.log (estado cada 10 s, con el coste en la GPU medido con consultas de tiempo).
+ *  - Interruptor: si existe LensDOF.off junto a la DLL, no hace nada.
+ *
+ * Autor: Deliverator. MinHook (c) Tsuda Kageyu, licencia BSD de 2 clausulas.
+ */
+#define COBJMACROS
+#define CINTERFACE
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <initguid.h>
+#include <d3d11_1.h>
+#include <dxgi1_2.h>
+#include <d3dcommon.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+#include <stdlib.h>
+#include <math.h>
+#include <wchar.h>
+#include "MinHook.h"
+
+#define LENSDOF_VERSION "0.1.0"
+
+/* ------------------------------------------------------------------------- */
+/* Registro                                                                    */
+/* ------------------------------------------------------------------------- */
+static HMODULE g_self;
+static wchar_t g_dir[MAX_PATH], g_logs[MAX_PATH];
+static CRITICAL_SECTION g_logCs;
+static FILE *g_log;
+static volatile LONG g_started;
+
+static void slog(const char *fmt, ...) {
+	if (!g_log) return;
+	SYSTEMTIME st; GetLocalTime(&st);
+	va_list ap; va_start(ap, fmt);
+	EnterCriticalSection(&g_logCs);
+	fprintf(g_log, "%02d:%02d:%02d.%03d ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+	vfprintf(g_log, fmt, ap);
+	fputc('\n', g_log);
+	fflush(g_log);
+	LeaveCriticalSection(&g_logCs);
+	va_end(ap);
+}
+
+#define SAFE_RELEASE(p) do { if (p) { IUnknown_Release((IUnknown *)(p)); (p) = NULL; } } while (0)
+
+/* ------------------------------------------------------------------------- */
+/* Ajustes (LensDOF.cfg)                                                       */
+/* ------------------------------------------------------------------------- */
+typedef struct {
+	int enabled, debug, transpose, samples, focus_mode;
+	float fnumber, sensor_mm, strength, max_radius, focus_manual, focus_smooth, focus_max, focus_spread, focus_area;
+} Config;
+static Config g_cfg;
+
+static void cfgDefaults(Config *c) {
+	c->enabled = 1; c->debug = 0; c->transpose = 0; c->samples = 64; c->focus_mode = 1; c->focus_area = 0.6f;
+	c->fnumber = 4.0f; c->sensor_mm = 36.0f; c->strength = 1.0f; c->max_radius = 1.0f;
+	c->focus_manual = 0.0f; c->focus_smooth = 0.3f; c->focus_max = 20000.0f; c->focus_spread = 0.01f;
+}
+
+static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+
+static void cfgLoad(void) {
+	Config c; cfgDefaults(&c);
+	wchar_t p[MAX_PATH]; swprintf(p, MAX_PATH, L"%ls\\LensDOF.cfg", g_dir);
+	FILE *f = _wfopen(p, L"r");
+	if (!f) { slog("ajustes: no se encuentra LensDOF.cfg, valores de seguridad"); g_cfg = c; return; }
+	char line[256];
+	while (fgets(line, sizeof(line), f)) {
+		char *s = strpbrk(line, ";#"); if (s) *s = 0;
+		char *eq = strchr(line, '='); if (!eq) continue;
+		*eq = 0;
+		char key[64]; if (sscanf(line, " %63s", key) != 1) continue;
+		float v; if (sscanf(eq + 1, " %f", &v) != 1) continue;
+		if (!strcmp(key, "enabled")) c.enabled = v != 0;
+		else if (!strcmp(key, "debug")) c.debug = (int)v;
+		else if (!strcmp(key, "transpose")) c.transpose = v != 0;
+		else if (!strcmp(key, "samples")) c.samples = (int)v;
+		else if (!strcmp(key, "fnumber")) c.fnumber = v;
+		else if (!strcmp(key, "sensor_mm")) c.sensor_mm = v;
+		else if (!strcmp(key, "strength")) c.strength = v;
+		else if (!strcmp(key, "max_radius")) c.max_radius = v;
+		else if (!strcmp(key, "focus_manual")) c.focus_manual = v;
+		else if (!strcmp(key, "focus_smooth")) c.focus_smooth = v;
+		else if (!strcmp(key, "focus_max")) c.focus_max = v;
+		else if (!strcmp(key, "focus_spread")) c.focus_spread = v;
+		else if (!strcmp(key, "focus_mode")) c.focus_mode = (int)v;
+		else if (!strcmp(key, "focus_area")) c.focus_area = v;
+		else slog("ajustes: clave desconocida '%s'", key);
+	}
+	fclose(f);
+	c.samples = c.samples < 8 ? 8 : c.samples > 256 ? 256 : c.samples;
+	c.fnumber = clampf(c.fnumber, 0.7f, 64.0f);
+	c.sensor_mm = clampf(c.sensor_mm, 4.0f, 100.0f);
+	c.strength = clampf(c.strength, 0.0f, 20.0f);
+	c.max_radius = clampf(c.max_radius, 0.1f, 5.0f);
+	c.focus_manual = clampf(c.focus_manual, 0.0f, 100000.0f);
+	c.focus_smooth = clampf(c.focus_smooth, 0.0f, 10.0f);
+	c.focus_max = clampf(c.focus_max, 10.0f, 100000.0f);
+	c.focus_spread = clampf(c.focus_spread, 0.0f, 0.2f);
+	c.focus_mode = c.focus_mode < 0 ? 0 : c.focus_mode > 2 ? 2 : c.focus_mode;
+	c.focus_area = clampf(c.focus_area, 0.05f, 1.0f);
+	c.debug = c.debug < 0 ? 0 : c.debug > 4 ? 4 : c.debug;
+	g_cfg = c;
+	slog("ajustes: enabled=%d f/%.1f sensor=%.0fmm fuerza=%.2f radio=%.2f%% muestras=%d enfoque=%s%.0f modo=%d zona=%.2f suavizado=%.2fs debug=%d transpose=%d",
+	     c.enabled, c.fnumber, c.sensor_mm, c.strength, c.max_radius, c.samples, c.focus_manual > 0 ? "fijo " : "auto max ",
+	     c.focus_manual > 0 ? c.focus_manual : c.focus_max, c.focus_mode, c.focus_area, c.focus_smooth, c.debug, c.transpose);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Estado de Direct3D                                                          */
+/* ------------------------------------------------------------------------- */
+static ID3D11Device *g_dev;
+static ID3D11DeviceContext *g_imm;
+static UINT g_scW, g_scH;
+
+/* profundidad de la escena (la ultima vista en este fotograma) */
+static ID3D11Resource *g_depthRes;
+static DXGI_FORMAT g_depthFmt;
+static UINT g_depthMs;
+
+/* recursos propios */
+static ID3D11Resource *g_hdrRes;			/* imagen HDR del tone mapping (sin referencia propia: solo para comparar) */
+static ID3D11RenderTargetView *g_hdrRtv;
+static ID3D11Resource *g_depthSrvRes;
+static ID3D11ShaderResourceView *g_depthSrv, *g_stencilSrv;
+static ID3D11Texture2D *g_color; static ID3D11ShaderResourceView *g_colorSrv;
+static ID3D11Texture2D *g_half; static ID3D11ShaderResourceView *g_halfSrv; static ID3D11UnorderedAccessView *g_halfUav;
+static ID3D11Texture2D *g_bokeh; static ID3D11ShaderResourceView *g_bokehSrv; static ID3D11UnorderedAccessView *g_bokehUav;
+static ID3D11Texture2D *g_bokeh2; static ID3D11ShaderResourceView *g_bokeh2Srv; static ID3D11UnorderedAccessView *g_bokeh2Uav;
+static ID3D11Buffer *g_state; static ID3D11ShaderResourceView *g_stateSrv; static ID3D11UnorderedAccessView *g_stateUav;
+static ID3D11Buffer *g_params;
+static ID3D11Buffer *g_stateRead;
+static ID3D11SamplerState *g_samp;
+static ID3D11RasterizerState *g_rs;
+static ID3D11DepthStencilState *g_dss;
+static ID3D11BlendState *g_bs;
+static UINT g_resW, g_resH;
+static DXGI_FORMAT g_resFmt;
+
+static ID3D11ComputeShader *g_csFocus, *g_csDown, *g_csBokeh, *g_csFilter;
+static ID3D11VertexShader *g_vsFull;
+static ID3D11PixelShader *g_psComp;
+static UINT g_shMs = 0;		/* MSAA con el que se compilaron los shaders (0 = sin compilar) */
+static int g_shTranspose = -1;
+static int g_shBroken;			/* error de compilacion: no se reintenta hasta recargar */
+
+/* coste en la GPU */
+#define QN 4
+static ID3D11Query *g_qDis[QN], *g_qBeg[QN], *g_qEnd[QN];
+static int g_qUsed[QN], g_qNext;
+static double g_gpuMsSum; static int g_gpuMsN;
+
+/* contadores */
+static volatile LONG g_frames, g_toneSeen, g_runs, g_skipNoDepth, g_skipNoView, g_skipErr;
+static int g_ranThisFrame;
+static LARGE_INTEGER g_qpf, g_lastRun;
+static int g_broken;	/* fallo grave: efecto apagado hasta recargar */
+
+/* ------------------------------------------------------------------------- */
+/* Compilacion de los shaders (d3dcompiler_47.dll de Windows)                   */
+/* ------------------------------------------------------------------------- */
+typedef HRESULT (WINAPI *PFN_D3DCompile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT,
+                                          ID3DBlob **, ID3DBlob **);
+static PFN_D3DCompile p_D3DCompile;
+
+static char *readFileW(const wchar_t *p, size_t *n) {
+	FILE *f = _wfopen(p, L"rb"); if (!f) return NULL;
+	fseek(f, 0, SEEK_END); long l = ftell(f); fseek(f, 0, SEEK_SET);
+	if (l <= 0) { fclose(f); return NULL; }
+	char *b = (char *)malloc((size_t)l + 1); if (!b) { fclose(f); return NULL; }
+	*n = fread(b, 1, (size_t)l, f); b[*n] = 0; fclose(f);
+	return b;
+}
+
+static ID3DBlob *compileOne(const char *src, size_t n, const char *entry, const char *target, UINT ms, int transpose) {
+	char msS[8]; snprintf(msS, sizeof(msS), "%u", ms);
+	D3D_SHADER_MACRO defs[3] = { { "MSAA_SAMPLES", msS }, { NULL, NULL }, { NULL, NULL } };
+	if (transpose) { defs[1].Name = "C6_TRANSPOSE"; defs[1].Definition = "1"; }
+	ID3DBlob *code = NULL, *err = NULL;
+	HRESULT hr = p_D3DCompile(src, n, "lensdof.hlsl", defs, NULL, entry, target, (1 << 15) | (1 << 13) /* OPTIMIZATION_LEVEL3 | IEEE_STRICTNESS */, 0, &code, &err);
+	if (err) {
+		const char *msg = (const char *)ID3D10Blob_GetBufferPointer(err);
+		if (msg && *msg) slog("compilacion %s: %s", entry, msg);
+		ID3D10Blob_Release(err);
+	}
+	if (FAILED(hr)) { SAFE_RELEASE(code); slog("compilacion %s: error 0x%08lx", entry, (unsigned long)hr); return NULL; }
+	return code;
+}
+
+static void releaseShaders(void) {
+	SAFE_RELEASE(g_csFocus); SAFE_RELEASE(g_csDown); SAFE_RELEASE(g_csBokeh); SAFE_RELEASE(g_csFilter); SAFE_RELEASE(g_vsFull); SAFE_RELEASE(g_psComp);
+	g_shMs = 0;
+}
+
+static int buildShaders(UINT ms) {
+	releaseShaders();
+	if (!p_D3DCompile) {
+		HMODULE h = LoadLibraryW(L"d3dcompiler_47.dll");
+		if (h) p_D3DCompile = (PFN_D3DCompile)(void *)GetProcAddress(h, "D3DCompile");
+		if (!p_D3DCompile) { slog("no se encuentra d3dcompiler_47.dll"); return 0; }
+	}
+	wchar_t p[MAX_PATH]; swprintf(p, MAX_PATH, L"%ls\\lensdof.hlsl", g_dir);
+	size_t n = 0; char *src = readFileW(p, &n);
+	if (!src) { slog("no se puede leer lensdof.hlsl"); return 0; }
+	LARGE_INTEGER t0, t1; QueryPerformanceCounter(&t0);
+	ID3DBlob *b;
+	int ok = 1;
+	HRESULT hr;
+#define MKCS(VAR, ENTRY) b = compileOne(src, n, ENTRY, "cs_5_0", ms, g_cfg.transpose); \
+	if (b) { hr = ID3D11Device_CreateComputeShader(g_dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &VAR); \
+	         if (FAILED(hr)) { slog("CreateComputeShader %s: 0x%08lx", ENTRY, (unsigned long)hr); ok = 0; } ID3D10Blob_Release(b); } else ok = 0;
+	MKCS(g_csFocus, "CS_Focus")
+	MKCS(g_csDown, "CS_Down")
+	MKCS(g_csBokeh, "CS_Bokeh")
+	MKCS(g_csFilter, "CS_Filter")
+#undef MKCS
+	b = compileOne(src, n, "VS_Full", "vs_5_0", ms, g_cfg.transpose);
+	if (b) { hr = ID3D11Device_CreateVertexShader(g_dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &g_vsFull);
+	         if (FAILED(hr)) ok = 0;
+	         ID3D10Blob_Release(b); } else ok = 0;
+	b = compileOne(src, n, "PS_Composite", "ps_5_0", ms, g_cfg.transpose);
+	if (b) { hr = ID3D11Device_CreatePixelShader(g_dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &g_psComp);
+	         if (FAILED(hr)) ok = 0;
+	         ID3D10Blob_Release(b); } else ok = 0;
+	free(src);
+	QueryPerformanceCounter(&t1);
+	if (!ok) { releaseShaders(); g_shBroken = 1; slog("shaders con errores: efecto desactivado (corrige lensdof.hlsl y pulsa Ctrl+Mayus+F10)"); return 0; }
+	g_shMs = ms; g_shTranspose = g_cfg.transpose; g_shBroken = 0;
+	slog("shaders compilados (MSAA %u%s) en %.0f ms", ms, g_cfg.transpose ? ", traspuestos" : "",
+	     (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart);
+	return 1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Recursos propios                                                            */
+/* ------------------------------------------------------------------------- */
+static void releaseSized(void) {
+	SAFE_RELEASE(g_colorSrv); SAFE_RELEASE(g_color);
+	SAFE_RELEASE(g_halfSrv); SAFE_RELEASE(g_halfUav); SAFE_RELEASE(g_half);
+	SAFE_RELEASE(g_bokehSrv); SAFE_RELEASE(g_bokehUav); SAFE_RELEASE(g_bokeh);
+	SAFE_RELEASE(g_bokeh2Srv); SAFE_RELEASE(g_bokeh2Uav); SAFE_RELEASE(g_bokeh2);
+	g_resW = g_resH = 0;
+}
+
+static ID3D11Texture2D *mkTex(UINT w, UINT h, DXGI_FORMAT f, UINT bind) {
+	D3D11_TEXTURE2D_DESC d; memset(&d, 0, sizeof(d));
+	d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1; d.Format = f;
+	d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = bind;
+	ID3D11Texture2D *t = NULL;
+	HRESULT hr = ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &t);
+	if (FAILED(hr)) { slog("CreateTexture2D %ux%u: 0x%08lx", w, h, (unsigned long)hr); return NULL; }
+	return t;
+}
+
+static int buildSized(UINT w, UINT h, DXGI_FORMAT hdrFmt) {
+	releaseSized();
+	UINT hw = (w + 1) / 2, hh = (h + 1) / 2;
+	(void)hdrFmt;
+	g_color = mkTex(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_SHADER_RESOURCE);
+	g_half = mkTex(hw, hh, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+	g_bokeh = mkTex(hw, hh, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+	g_bokeh2 = mkTex(hw, hh, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+	if (!g_color || !g_half || !g_bokeh || !g_bokeh2) { releaseSized(); return 0; }
+	HRESULT hr = S_OK;
+	hr |= ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_color, NULL, &g_colorSrv);
+	hr |= ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_half, NULL, &g_halfSrv);
+	hr |= ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_half, NULL, &g_halfUav);
+	hr |= ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_bokeh, NULL, &g_bokehSrv);
+	hr |= ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_bokeh, NULL, &g_bokehUav);
+	hr |= ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_bokeh2, NULL, &g_bokeh2Srv);
+	hr |= ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_bokeh2, NULL, &g_bokeh2Uav);
+	if (FAILED(hr)) { slog("vistas de los recursos propios: error"); releaseSized(); return 0; }
+	g_resW = w; g_resH = h; g_resFmt = hdrFmt;
+	slog("recursos propios: %ux%u (media %ux%u), formato HDR %d", w, h, hw, hh, (int)hdrFmt);
+	return 1;
+}
+
+static int buildFixed(void) {
+	if (g_params) return 1;
+	D3D11_BUFFER_DESC bd; memset(&bd, 0, sizeof(bd));
+	bd.ByteWidth = 80; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_params))) return 0;
+	float zero[12] = {0};
+	memset(&bd, 0, sizeof(bd));
+	bd.ByteWidth = 48; bd.Usage = D3D11_USAGE_DEFAULT;
+	bd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+	bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED; bd.StructureByteStride = 16;
+	D3D11_SUBRESOURCE_DATA sd = { zero, 0, 0 };
+	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, &sd, &g_state))) return 0;
+	if (FAILED(ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_state, NULL, &g_stateSrv))) return 0;
+	if (FAILED(ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_state, NULL, &g_stateUav))) return 0;
+	D3D11_SAMPLER_DESC sm; memset(&sm, 0, sizeof(sm));
+	sm.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+	sm.MaxLOD = D3D11_FLOAT32_MAX; sm.ComparisonFunc = D3D11_COMPARISON_NEVER;
+	if (FAILED(ID3D11Device_CreateSamplerState(g_dev, &sm, &g_samp))) return 0;
+	D3D11_RASTERIZER_DESC rd; memset(&rd, 0, sizeof(rd));
+	rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
+	if (FAILED(ID3D11Device_CreateRasterizerState(g_dev, &rd, &g_rs))) return 0;
+	D3D11_DEPTH_STENCIL_DESC dd; memset(&dd, 0, sizeof(dd));
+	dd.DepthEnable = FALSE; dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO; dd.DepthFunc = D3D11_COMPARISON_ALWAYS;
+	if (FAILED(ID3D11Device_CreateDepthStencilState(g_dev, &dd, &g_dss))) return 0;
+	D3D11_BLEND_DESC bl; memset(&bl, 0, sizeof(bl));
+	bl.RenderTarget[0].BlendEnable = FALSE; bl.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+	if (FAILED(ID3D11Device_CreateBlendState(g_dev, &bl, &g_bs))) return 0;
+	for (int i = 0; i < QN; i++) {
+		D3D11_QUERY_DESC q = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
+		ID3D11Device_CreateQuery(g_dev, &q, &g_qDis[i]);
+		q.Query = D3D11_QUERY_TIMESTAMP;
+		ID3D11Device_CreateQuery(g_dev, &q, &g_qBeg[i]);
+		ID3D11Device_CreateQuery(g_dev, &q, &g_qEnd[i]);
+	}
+	memset(&bd, 0, sizeof(bd));
+	bd.ByteWidth = 48; bd.Usage = D3D11_USAGE_STAGING; bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_stateRead))) g_stateRead = NULL;
+	return 1;
+}
+
+/* vista de lectura de la profundidad de la escena */
+static int buildDepthSrv(void) {
+	if (g_depthSrv && g_depthSrvRes == g_depthRes) return 1;
+	SAFE_RELEASE(g_depthSrv); SAFE_RELEASE(g_stencilSrv); SAFE_RELEASE(g_depthSrvRes);
+	D3D11_SHADER_RESOURCE_VIEW_DESC v; memset(&v, 0, sizeof(v));
+	switch (g_depthFmt) {
+	case DXGI_FORMAT_R32G8X24_TYPELESS: case DXGI_FORMAT_D32_FLOAT_S8X24_UINT: v.Format = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS; break;
+	case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_D32_FLOAT: v.Format = DXGI_FORMAT_R32_FLOAT; break;
+	case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT: v.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; break;
+	default: slog("profundidad con formato %d no admitido", (int)g_depthFmt); return 0;
+	}
+	if (g_depthMs > 1) v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+	else { v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; v.Texture2D.MipLevels = 1; }
+	HRESULT hr = ID3D11Device_CreateShaderResourceView(g_dev, g_depthRes, &v, &g_depthSrv);
+	if (FAILED(hr)) { slog("vista de la profundidad: 0x%08lx", (unsigned long)hr); return 0; }
+	/* stencil (tipo de superficie: modelos) en la misma textura, si la tiene */
+	SAFE_RELEASE(g_stencilSrv);
+	DXGI_FORMAT sf = DXGI_FORMAT_UNKNOWN;
+	if (g_depthFmt == DXGI_FORMAT_R32G8X24_TYPELESS || g_depthFmt == DXGI_FORMAT_D32_FLOAT_S8X24_UINT) sf = DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+	else if (g_depthFmt == DXGI_FORMAT_R24G8_TYPELESS || g_depthFmt == DXGI_FORMAT_D24_UNORM_S8_UINT) sf = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+	if (sf != DXGI_FORMAT_UNKNOWN) {
+		v.Format = sf;
+		if (FAILED(ID3D11Device_CreateShaderResourceView(g_dev, g_depthRes, &v, &g_stencilSrv))) { g_stencilSrv = NULL; slog("sin vista del stencil: enfoque al centro"); }
+	}
+	g_depthSrvRes = g_depthRes; ID3D11Resource_AddRef(g_depthSrvRes);
+	slog("profundidad: recurso %p formato %d MSAA %u, stencil %s", (void *)g_depthRes, (int)g_depthFmt, g_depthMs, g_stencilSrv ? "si" : "no");
+	return 1;
+}
+
+static int buildHdrRtv(ID3D11Resource *hdr, DXGI_FORMAT fmt, UINT ms) {
+	if (g_hdrRtv && g_hdrRes == hdr) return 1;
+	SAFE_RELEASE(g_hdrRtv);
+	D3D11_RENDER_TARGET_VIEW_DESC v; memset(&v, 0, sizeof(v));
+	v.Format = fmt;
+	v.ViewDimension = ms > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
+	HRESULT hr = ID3D11Device_CreateRenderTargetView(g_dev, hdr, &v, &g_hdrRtv);
+	if (FAILED(hr)) { slog("vista de escritura de la imagen HDR: 0x%08lx", (unsigned long)hr); g_hdrRes = NULL; return 0; }
+	g_hdrRes = hdr;
+	return 1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Descripcion de texturas                                                     */
+/* ------------------------------------------------------------------------- */
+static int texDesc(ID3D11Resource *r, D3D11_TEXTURE2D_DESC *d) {
+	if (!r) return 0;
+	D3D11_RESOURCE_DIMENSION dim; ID3D11Resource_GetType(r, &dim);
+	if (dim != D3D11_RESOURCE_DIMENSION_TEXTURE2D) return 0;
+	ID3D11Texture2D_GetDesc((ID3D11Texture2D *)r, d);
+	return 1;
+}
+
+static int isHdrFmt(DXGI_FORMAT f) { return f == DXGI_FORMAT_R16G16B16A16_FLOAT || f == DXGI_FORMAT_R16G16B16A16_TYPELESS; }
+static int isLdrFmt(DXGI_FORMAT f) {
+	return f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_B8G8R8A8_UNORM ||
+	       f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || f == DXGI_FORMAT_R10G10B10A2_UNORM || f == DXGI_FORMAT_R8G8B8A8_TYPELESS;
+}
+static int isDepthFmt(DXGI_FORMAT f) {
+	return f == DXGI_FORMAT_R32G8X24_TYPELESS || f == DXGI_FORMAT_D32_FLOAT_S8X24_UINT || f == DXGI_FORMAT_R32_TYPELESS ||
+	       f == DXGI_FORMAT_D32_FLOAT;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Deteccion de la profundidad de la escena (OMSetRenderTargets)               */
+/* ------------------------------------------------------------------------- */
+#define VC 256
+static void *g_vcKey[VC]; static signed char g_vcVal[VC]; static int g_vcNext;
+static int viewVerdict(void *v, int (*check)(void *)) {
+	for (int i = 0; i < VC; i++) if (g_vcKey[i] == v) return g_vcVal[i];
+	int r = check(v);
+	g_vcKey[g_vcNext] = v; g_vcVal[g_vcNext] = (signed char)r; g_vcNext = (g_vcNext + 1) % VC;
+	return r;
+}
+static int chkRtv(void *v) {	/* 1 = imagen HDR a tamano de pantalla */
+	ID3D11Resource *r = NULL; ID3D11RenderTargetView_GetResource((ID3D11RenderTargetView *)v, &r);
+	D3D11_TEXTURE2D_DESC d; int ok = texDesc(r, &d) && isHdrFmt(d.Format) && d.Width == g_scW && d.Height == g_scH;
+	SAFE_RELEASE(r);
+	return ok;
+}
+static int chkDsv(void *v) {	/* 1 = profundidad D32F a tamano de pantalla */
+	ID3D11Resource *r = NULL; ID3D11DepthStencilView_GetResource((ID3D11DepthStencilView *)v, &r);
+	D3D11_TEXTURE2D_DESC d; int ok = texDesc(r, &d) && isDepthFmt(d.Format) && d.Width == g_scW && d.Height == g_scH;
+	SAFE_RELEASE(r);
+	return ok;
+}
+
+static void onSetTargets(ID3D11DeviceContext *c, UINT n, ID3D11RenderTargetView *const *rtv, ID3D11DepthStencilView *dsv) {
+	if (c != g_imm || !dsv || n < 1 || !rtv || !rtv[0] || !g_scW) return;
+	if (!viewVerdict(dsv, chkDsv) || !viewVerdict(rtv[0], chkRtv)) return;
+	ID3D11Resource *r = NULL; ID3D11DepthStencilView_GetResource(dsv, &r);
+	if (!r) return;
+	if (r != g_depthRes) {
+		D3D11_TEXTURE2D_DESC d;
+		if (texDesc(r, &d)) {
+			SAFE_RELEASE(g_depthRes);
+			g_depthRes = r; ID3D11Resource_AddRef(r);
+			g_depthFmt = d.Format; g_depthMs = d.SampleDesc.Count;
+		}
+	}
+	ID3D11Resource_Release(r);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Estado de DCS: se guarda todo lo que LensDOF toca y se devuelve igual        */
+/* ------------------------------------------------------------------------- */
+#define SB_CI 256
+typedef struct {
+	ID3D11ComputeShader *cs; ID3D11ClassInstance *csCi[SB_CI]; UINT csN;
+	ID3D11ShaderResourceView *csSrv[6]; ID3D11UnorderedAccessView *csUav[3]; ID3D11Buffer *csCb[8];
+	ID3D11PixelShader *ps; ID3D11ClassInstance *psCi[SB_CI]; UINT psN;
+	ID3D11ShaderResourceView *psSrv[6]; ID3D11SamplerState *psSamp[1]; ID3D11Buffer *psCb[8];
+	ID3D11VertexShader *vs; ID3D11ClassInstance *vsCi[SB_CI]; UINT vsN;
+	ID3D11GeometryShader *gs; ID3D11ClassInstance *gsCi[SB_CI]; UINT gsN;
+	ID3D11HullShader *hs; ID3D11ClassInstance *hsCi[SB_CI]; UINT hsN;
+	ID3D11DomainShader *ds; ID3D11ClassInstance *dsCi[SB_CI]; UINT dsN;
+	ID3D11InputLayout *il; D3D11_PRIMITIVE_TOPOLOGY topo;
+	ID3D11RasterizerState *rs; D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]; UINT vpN;
+	ID3D11RenderTargetView *rtv[8]; ID3D11DepthStencilView *dsv;
+	ID3D11DepthStencilState *dss; UINT stencilRef;
+	ID3D11BlendState *bs; FLOAT bf[4]; UINT sampleMask;
+} StateBlock;
+static StateBlock g_sb;
+
+static void relArr(void **a, UINT n) { for (UINT i = 0; i < n; i++) if (a[i]) { IUnknown_Release((IUnknown *)a[i]); a[i] = NULL; } }
+
+static void stateSave(ID3D11DeviceContext *c, StateBlock *b) {
+	memset(b, 0, sizeof(*b));
+	b->csN = SB_CI; ID3D11DeviceContext_CSGetShader(c, &b->cs, b->csCi, &b->csN);
+	ID3D11DeviceContext_CSGetShaderResources(c, 0, 6, b->csSrv);
+	ID3D11DeviceContext_CSGetUnorderedAccessViews(c, 0, 3, b->csUav);
+	ID3D11DeviceContext_CSGetConstantBuffers(c, 0, 8, b->csCb);
+	b->psN = SB_CI; ID3D11DeviceContext_PSGetShader(c, &b->ps, b->psCi, &b->psN);
+	ID3D11DeviceContext_PSGetShaderResources(c, 0, 6, b->psSrv);
+	ID3D11DeviceContext_PSGetSamplers(c, 0, 1, b->psSamp);
+	ID3D11DeviceContext_PSGetConstantBuffers(c, 0, 8, b->psCb);
+	b->vsN = SB_CI; ID3D11DeviceContext_VSGetShader(c, &b->vs, b->vsCi, &b->vsN);
+	b->gsN = SB_CI; ID3D11DeviceContext_GSGetShader(c, &b->gs, b->gsCi, &b->gsN);
+	b->hsN = SB_CI; ID3D11DeviceContext_HSGetShader(c, &b->hs, b->hsCi, &b->hsN);
+	b->dsN = SB_CI; ID3D11DeviceContext_DSGetShader(c, &b->ds, b->dsCi, &b->dsN);
+	ID3D11DeviceContext_IAGetInputLayout(c, &b->il);
+	ID3D11DeviceContext_IAGetPrimitiveTopology(c, &b->topo);
+	ID3D11DeviceContext_RSGetState(c, &b->rs);
+	b->vpN = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE; ID3D11DeviceContext_RSGetViewports(c, &b->vpN, b->vp);
+	ID3D11DeviceContext_OMGetRenderTargets(c, 8, b->rtv, &b->dsv);
+	ID3D11DeviceContext_OMGetDepthStencilState(c, &b->dss, &b->stencilRef);
+	ID3D11DeviceContext_OMGetBlendState(c, &b->bs, b->bf, &b->sampleMask);
+}
+
+static void stateRestore(ID3D11DeviceContext *c, StateBlock *b) {
+	UINT keep[3] = { (UINT)-1, (UINT)-1, (UINT)-1 };
+	/* primero los destinos de DCS: asi la imagen HDR deja de ser destino antes de volver a ser textura de lectura */
+	ID3D11DeviceContext_OMSetRenderTargets(c, 8, b->rtv, b->dsv);
+	ID3D11DeviceContext_OMSetDepthStencilState(c, b->dss, b->stencilRef);
+	ID3D11DeviceContext_OMSetBlendState(c, b->bs, b->bf, b->sampleMask);
+	ID3D11DeviceContext_RSSetState(c, b->rs);
+	ID3D11DeviceContext_RSSetViewports(c, b->vpN, b->vp);
+	ID3D11DeviceContext_IASetInputLayout(c, b->il);
+	ID3D11DeviceContext_IASetPrimitiveTopology(c, b->topo);
+	ID3D11DeviceContext_VSSetShader(c, b->vs, b->vsCi, b->vsN);
+	ID3D11DeviceContext_GSSetShader(c, b->gs, b->gsCi, b->gsN);
+	ID3D11DeviceContext_HSSetShader(c, b->hs, b->hsCi, b->hsN);
+	ID3D11DeviceContext_DSSetShader(c, b->ds, b->dsCi, b->dsN);
+	ID3D11DeviceContext_PSSetShader(c, b->ps, b->psCi, b->psN);
+	ID3D11DeviceContext_PSSetShaderResources(c, 0, 6, b->psSrv);
+	ID3D11DeviceContext_PSSetSamplers(c, 0, 1, b->psSamp);
+	ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 8, b->psCb);
+	ID3D11DeviceContext_CSSetShader(c, b->cs, b->csCi, b->csN);
+	ID3D11DeviceContext_CSSetShaderResources(c, 0, 6, b->csSrv);
+	ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, b->csUav, keep);
+	ID3D11DeviceContext_CSSetConstantBuffers(c, 0, 8, b->csCb);
+	/* soltar las referencias que dieron los Get */
+	if (b->cs) ID3D11ComputeShader_Release(b->cs);
+	if (b->ps) ID3D11PixelShader_Release(b->ps);
+	if (b->vs) ID3D11VertexShader_Release(b->vs);
+	if (b->gs) ID3D11GeometryShader_Release(b->gs);
+	if (b->hs) ID3D11HullShader_Release(b->hs);
+	if (b->ds) ID3D11DomainShader_Release(b->ds);
+	relArr((void **)b->csCi, b->csN); relArr((void **)b->psCi, b->psN); relArr((void **)b->vsCi, b->vsN);
+	relArr((void **)b->gsCi, b->gsN); relArr((void **)b->hsCi, b->hsN); relArr((void **)b->dsCi, b->dsN);
+	relArr((void **)b->csSrv, 6); relArr((void **)b->csUav, 3); relArr((void **)b->csCb, 8);
+	relArr((void **)b->psSrv, 6); relArr((void **)b->psSamp, 1); relArr((void **)b->psCb, 8);
+	relArr((void **)b->rtv, 8);
+	if (b->dsv) ID3D11DepthStencilView_Release(b->dsv);
+	if (b->il) ID3D11InputLayout_Release(b->il);
+	if (b->rs) ID3D11RasterizerState_Release(b->rs);
+	if (b->dss) ID3D11DepthStencilState_Release(b->dss);
+	if (b->bs) ID3D11BlendState_Release(b->bs);
+	memset(b, 0, sizeof(*b));
+}
+
+/* lectura (sin esperar) del estado de la GPU para el registro */
+static int g_readPending;
+static float g_lastState[12];
+static int g_haveState;
+
+static void readbackPoll(void) {
+	if (!g_readPending || !g_stateRead) return;
+	D3D11_MAPPED_SUBRESOURCE m;
+	HRESULT hr = ID3D11DeviceContext_Map(g_imm, (ID3D11Resource *)g_stateRead, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+	if (hr == S_OK) { memcpy(g_lastState, m.pData, sizeof(g_lastState)); ID3D11DeviceContext_Unmap(g_imm, (ID3D11Resource *)g_stateRead, 0); g_readPending = 0; g_haveState = 1; }
+}
+
+/* ------------------------------------------------------------------------- */
+/* El paso de LensDOF                                                          */
+/* ------------------------------------------------------------------------- */
+static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
+	ID3D11Resource *hdr = NULL; ID3D11ShaderResourceView_GetResource(hdrSrv, &hdr);
+	D3D11_TEXTURE2D_DESC hd;
+	if (!texDesc(hdr, &hd)) { SAFE_RELEASE(hdr); return; }
+	if (!g_depthRes) { InterlockedIncrement(&g_skipNoDepth); SAFE_RELEASE(hdr); return; }
+	D3D11_TEXTURE2D_DESC dd; texDesc(g_depthRes, &dd);
+	if (dd.Width != hd.Width || dd.Height != hd.Height || dd.SampleDesc.Count != hd.SampleDesc.Count) {
+		InterlockedIncrement(&g_skipNoDepth); SAFE_RELEASE(hdr); return;
+	}
+	/* datos de la vista de DCS (cPerView, b7): los que DCS tenga puestos ahora */
+	ID3D11Buffer *view = NULL;
+	ID3D11DeviceContext_PSGetConstantBuffers(c, 7, 1, &view);
+	if (!view) ID3D11DeviceContext_VSGetConstantBuffers(c, 7, 1, &view);
+	if (!view) ID3D11DeviceContext_CSGetConstantBuffers(c, 7, 1, &view);
+	if (view) { D3D11_BUFFER_DESC bd; ID3D11Buffer_GetDesc(view, &bd); if (bd.ByteWidth < 1616) SAFE_RELEASE(view); }
+	if (!view) { InterlockedIncrement(&g_skipNoView); SAFE_RELEASE(hdr); return; }
+
+	UINT ms = hd.SampleDesc.Count;
+	int ok = buildFixed();
+	if (ok && (g_shMs != ms || g_shTranspose != g_cfg.transpose)) ok = !g_shBroken && buildShaders(ms);
+	if (ok && (g_resW != hd.Width || g_resH != hd.Height || g_resFmt != hd.Format)) ok = buildSized(hd.Width, hd.Height, hd.Format);
+	if (ok) ok = buildDepthSrv();
+	if (ok) { D3D11_SHADER_RESOURCE_VIEW_DESC sv; ID3D11ShaderResourceView_GetDesc(hdrSrv, &sv);
+	          ok = buildHdrRtv(hdr, isHdrFmt(sv.Format) && sv.Format != DXGI_FORMAT_R16G16B16A16_TYPELESS ? sv.Format : DXGI_FORMAT_R16G16B16A16_FLOAT, ms); }
+	if (!ok) { InterlockedIncrement(&g_skipErr); SAFE_RELEASE(view); SAFE_RELEASE(hdr); return; }
+
+	/* parametros */
+	LARGE_INTEGER now; QueryPerformanceCounter(&now);
+	float dt = g_lastRun.QuadPart ? (float)((double)(now.QuadPart - g_lastRun.QuadPart) / (double)g_qpf.QuadPart) : 0.0f;
+	if (dt > 0.5f) dt = 0.5f;
+	g_lastRun = now;
+	float P[20] = {
+		(float)hd.Width, (float)hd.Height, (float)((hd.Width + 1) / 2), (float)((hd.Height + 1) / 2),
+		g_cfg.fnumber, g_cfg.sensor_mm, g_cfg.strength, g_cfg.max_radius * 0.01f,
+		g_cfg.focus_manual, g_cfg.focus_smooth, dt, (float)g_cfg.debug,
+		(float)g_cfg.samples, g_cfg.focus_max, g_cfg.focus_spread, (float)g_cfg.focus_mode,
+		g_cfg.focus_area, 0.0f, 0.0f, 0.0f };
+
+	/* medicion del coste en la GPU */
+	int qi = g_qNext; int useQ = g_qDis[qi] && g_qBeg[qi] && g_qEnd[qi] && !g_qUsed[qi];
+	if (useQ) { ID3D11DeviceContext_Begin(c, (ID3D11Asynchronous *)g_qDis[qi]); ID3D11DeviceContext_End(c, (ID3D11Asynchronous *)g_qBeg[qi]); }
+
+	/* se guarda el estado de DCS; se devuelve intacto al final */
+	stateSave(c, &g_sb);
+	ID3D11DeviceContext_GSSetShader(c, NULL, NULL, 0);
+	ID3D11DeviceContext_HSSetShader(c, NULL, NULL, 0);
+	ID3D11DeviceContext_DSSetShader(c, NULL, NULL, 0);
+
+	ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)g_params, 0, NULL, P, 0, 0);
+	if (ms > 1) ID3D11DeviceContext_ResolveSubresource(c, (ID3D11Resource *)g_color, 0, hdr, 0, DXGI_FORMAT_R16G16B16A16_FLOAT);
+	else ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)g_color, hdr);
+
+	ID3D11Buffer *cbs[8] = { g_params, NULL, NULL, NULL, NULL, NULL, NULL, view };
+	ID3D11DeviceContext_CSSetConstantBuffers(c, 0, 8, cbs);
+	ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 8, cbs);
+	ID3D11ShaderResourceView *nullS[6] = { NULL, NULL, NULL, NULL, NULL, NULL };
+	ID3D11UnorderedAccessView *nullU[3] = { NULL, NULL, NULL };
+	UINT hw = (hd.Width + 1) / 2, hh = (hd.Height + 1) / 2;
+
+	/* 1. enfoque */
+	{
+		ID3D11ShaderResourceView *s[6] = { g_colorSrv, g_depthSrv, NULL, NULL, NULL, g_stencilSrv };
+		ID3D11DeviceContext_CSSetShaderResources(c, 0, 6, s);
+		ID3D11UnorderedAccessView *u[1] = { g_stateUav };
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 1, u, NULL);
+		ID3D11DeviceContext_CSSetShader(c, g_csFocus, NULL, 0);
+		ID3D11DeviceContext_Dispatch(c, 1, 1, 1);
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
+	}
+	/* 2. media resolucion */
+	{
+		ID3D11ShaderResourceView *s[4] = { g_colorSrv, g_depthSrv, NULL, g_stateSrv };
+		ID3D11DeviceContext_CSSetShaderResources(c, 0, 4, s);
+		ID3D11UnorderedAccessView *u[2] = { NULL, g_halfUav };
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 2, u, NULL);
+		ID3D11DeviceContext_CSSetShader(c, g_csDown, NULL, 0);
+		ID3D11DeviceContext_Dispatch(c, (hw + 7) / 8, (hh + 7) / 8, 1);
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
+	}
+	/* 3. bokeh */
+	{
+		ID3D11ShaderResourceView *s[4] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv };
+		ID3D11DeviceContext_CSSetShaderResources(c, 0, 4, s);
+		ID3D11UnorderedAccessView *u[3] = { NULL, NULL, g_bokehUav };
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, u, NULL);
+		ID3D11DeviceContext_CSSetShader(c, g_csBokeh, NULL, 0);
+		ID3D11DeviceContext_Dispatch(c, (hw + 7) / 8, (hh + 7) / 8, 1);
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
+	}
+	/* 3b. filtro del bokeh (lee g_bokeh, escribe g_bokeh2) */
+	{
+		ID3D11ShaderResourceView *s[5] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, g_bokehSrv };
+		ID3D11DeviceContext_CSSetShaderResources(c, 0, 5, s);
+		ID3D11UnorderedAccessView *u[3] = { NULL, NULL, g_bokeh2Uav };
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, u, NULL);
+		ID3D11DeviceContext_CSSetShader(c, g_csFilter, NULL, 0);
+		ID3D11DeviceContext_Dispatch(c, (hw + 7) / 8, (hh + 7) / 8, 1);
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
+		ID3D11DeviceContext_CSSetShaderResources(c, 0, 6, nullS);
+		ID3D11DeviceContext_CSSetShader(c, NULL, NULL, 0);
+	}
+	/* 4. composicion sobre la imagen HDR de DCS (la depuracion 3 la salta) */
+	if (g_cfg.debug != 3) {
+		ID3D11DeviceContext_OMSetRenderTargets(c, 1, &g_hdrRtv, NULL);
+		D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)hd.Width, (float)hd.Height, 0.0f, 1.0f };
+		ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
+		ID3D11DeviceContext_RSSetState(c, g_rs);
+		ID3D11DeviceContext_OMSetDepthStencilState(c, g_dss, 0);
+		float bf[4] = { 0, 0, 0, 0 };
+		ID3D11DeviceContext_OMSetBlendState(c, g_bs, bf, 0xFFFFFFFF);
+		ID3D11DeviceContext_IASetInputLayout(c, NULL);
+		ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		ID3D11DeviceContext_VSSetShader(c, g_vsFull, NULL, 0);
+		ID3D11DeviceContext_PSSetShader(c, g_psComp, NULL, 0);
+		ID3D11ShaderResourceView *s[6] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, g_bokeh2Srv, g_stencilSrv };
+		ID3D11DeviceContext_PSSetShaderResources(c, 0, 6, s);
+		ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &g_samp);
+		ID3D11DeviceContext_Draw(c, 3, 0);
+		ID3D11DeviceContext_PSSetShaderResources(c, 0, 6, nullS);
+		ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
+	}
+
+	/* estado para el registro (cada 60 aplicaciones) */
+	if (g_stateRead && !g_readPending && (g_runs % 60) == 0) {
+		ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)g_stateRead, (ID3D11Resource *)g_state);
+		g_readPending = 1;
+	}
+	stateRestore(c, &g_sb);
+
+	if (useQ) {
+		ID3D11DeviceContext_End(c, (ID3D11Asynchronous *)g_qEnd[qi]);
+		ID3D11DeviceContext_End(c, (ID3D11Asynchronous *)g_qDis[qi]);
+		g_qUsed[qi] = 1; g_qNext = (qi + 1) % QN;
+	}
+	InterlockedIncrement(&g_runs);
+	SAFE_RELEASE(view);
+	SAFE_RELEASE(hdr);
+}
+
+/* lee sin esperar las mediciones ya terminadas */
+static void pollQueries(void) {
+	for (int i = 0; i < QN; i++) {
+		if (!g_qUsed[i]) continue;
+		D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj; UINT64 a, b;
+		if (ID3D11DeviceContext_GetData(g_imm, (ID3D11Asynchronous *)g_qDis[i], &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
+		if (ID3D11DeviceContext_GetData(g_imm, (ID3D11Asynchronous *)g_qBeg[i], &a, sizeof(a), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
+		if (ID3D11DeviceContext_GetData(g_imm, (ID3D11Asynchronous *)g_qEnd[i], &b, sizeof(b), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
+		g_qUsed[i] = 0;
+		if (!dj.Disjoint && dj.Frequency && b > a) { g_gpuMsSum += (double)(b - a) * 1000.0 / (double)dj.Frequency; g_gpuMsN++; }
+	}
+}
+
+/* ------------------------------------------------------------------------- */
+/* Deteccion del tone mapping (en cada Draw de pantalla completa)              */
+/* ------------------------------------------------------------------------- */
+static void maybeTonemap(ID3D11DeviceContext *c) {
+	if (g_ranThisFrame || !g_cfg.enabled || g_broken) return;
+	ID3D11ShaderResourceView *lut = NULL;
+	ID3D11DeviceContext_PSGetShaderResources(c, 4, 1, &lut);
+	if (!lut) return;
+	ID3D11Resource *lr = NULL; ID3D11ShaderResourceView_GetResource(lut, &lr);
+	D3D11_RESOURCE_DIMENSION dim = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+	if (lr) ID3D11Resource_GetType(lr, &dim);
+	SAFE_RELEASE(lr); SAFE_RELEASE(lut);
+	if (dim != D3D11_RESOURCE_DIMENSION_TEXTURE3D) return;
+
+	ID3D11ShaderResourceView *hdr = NULL;
+	ID3D11DeviceContext_PSGetShaderResources(c, 0, 1, &hdr);
+	ID3D11RenderTargetView *rt = NULL;
+	ID3D11DeviceContext_OMGetRenderTargets(c, 1, &rt, NULL);
+	int match = 0;
+	if (hdr && rt) {
+		D3D11_SHADER_RESOURCE_VIEW_DESC sv; ID3D11ShaderResourceView_GetDesc(hdr, &sv);
+		ID3D11Resource *hr_ = NULL, *rr = NULL;
+		ID3D11ShaderResourceView_GetResource(hdr, &hr_);
+		ID3D11RenderTargetView_GetResource(rt, &rr);
+		D3D11_TEXTURE2D_DESC hd, rd;
+		if (texDesc(hr_, &hd) && texDesc(rr, &rd) && isHdrFmt(hd.Format) && isLdrFmt(rd.Format) &&
+		    hd.Width == rd.Width && hd.Height == rd.Height &&
+		    (sv.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D || sv.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2DMS))
+			match = 1;
+		SAFE_RELEASE(hr_); SAFE_RELEASE(rr);
+	}
+	if (match) {
+		InterlockedIncrement(&g_toneSeen);
+		g_ranThisFrame = 1;
+		if (g_cfg.debug != 4) runLens(c, hdr);
+	}
+	SAFE_RELEASE(rt); SAFE_RELEASE(hdr);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Ganchos                                                                     */
+/* ------------------------------------------------------------------------- */
+typedef void (STDMETHODCALLTYPE *PFN_Draw)(ID3D11DeviceContext *, UINT, UINT);
+typedef void (STDMETHODCALLTYPE *PFN_OMSetRT)(ID3D11DeviceContext *, UINT, ID3D11RenderTargetView *const *, ID3D11DepthStencilView *);
+typedef void (STDMETHODCALLTYPE *PFN_OMSetRTUAV)(ID3D11DeviceContext *, UINT, ID3D11RenderTargetView *const *, ID3D11DepthStencilView *,
+                                                 UINT, UINT, ID3D11UnorderedAccessView *const *, const UINT *);
+typedef HRESULT (STDMETHODCALLTYPE *PFN_Present)(IDXGISwapChain *, UINT, UINT);
+typedef HRESULT (STDMETHODCALLTYPE *PFN_Present1)(IDXGISwapChain1 *, UINT, UINT, const DXGI_PRESENT_PARAMETERS *);
+static PFN_Draw o_Draw; static PFN_OMSetRT o_OMSetRT; static PFN_OMSetRTUAV o_OMSetRTUAV;
+static PFN_Present o_Present; static PFN_Present1 o_Present1;
+static volatile LONG g_inside;	/* nuestros propios dibujos no se vuelven a analizar */
+
+static void STDMETHODCALLTYPE h_Draw(ID3D11DeviceContext *c, UINT n, UINT s) {
+	if (c == g_imm && (n == 3 || n == 4) && s == 0 && !g_inside) {
+		g_inside = 1;
+		maybeTonemap(c);
+		g_inside = 0;
+	}
+	o_Draw(c, n, s);
+}
+static void STDMETHODCALLTYPE h_OMSetRT(ID3D11DeviceContext *c, UINT n, ID3D11RenderTargetView *const *r, ID3D11DepthStencilView *d) {
+	if (!g_inside) onSetTargets(c, n, r, d);
+	o_OMSetRT(c, n, r, d);
+}
+static void STDMETHODCALLTYPE h_OMSetRTUAV(ID3D11DeviceContext *c, UINT n, ID3D11RenderTargetView *const *r, ID3D11DepthStencilView *d,
+                                          UINT us, UINT un, ID3D11UnorderedAccessView *const *u, const UINT *ic) {
+	if (!g_inside && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) onSetTargets(c, n, r, d);
+	o_OMSetRTUAV(c, n, r, d, us, un, u, ic);
+}
+
+static int g_keys[3];
+static int keyEdge(int i, int vk) {
+	int down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000) && (GetAsyncKeyState(vk) & 0x8000);
+	int e = down && !g_keys[i]; g_keys[i] = down; return e;
+}
+static ULONGLONG g_lastStat;
+static LONG g_lastFrames;
+
+static void firstPresent(IDXGISwapChain *sc) {
+	if (FAILED(IDXGISwapChain_GetDevice(sc, &IID_ID3D11Device, (void **)&g_dev)) || !g_dev) { slog("Present sin dispositivo D3D11"); return; }
+	ID3D11Device_GetImmediateContext(g_dev, &g_imm);
+
+	DXGI_SWAP_CHAIN_DESC sd; memset(&sd, 0, sizeof(sd)); IDXGISwapChain_GetDesc(sc, &sd);
+	g_scW = sd.BufferDesc.Width; g_scH = sd.BufferDesc.Height;
+	slog("dispositivo %p, contexto %p, nivel 0x%x, pantalla %ux%u", (void *)g_dev, (void *)g_imm,
+	     (unsigned)ID3D11Device_GetFeatureLevel(g_dev), g_scW, g_scH);
+}
+
+static void onPresent(IDXGISwapChain *sc) {
+	if (!g_dev) firstPresent(sc);
+	else {
+		DXGI_SWAP_CHAIN_DESC sd; memset(&sd, 0, sizeof(sd));
+		if (SUCCEEDED(IDXGISwapChain_GetDesc(sc, &sd)) && (sd.BufferDesc.Width != g_scW || sd.BufferDesc.Height != g_scH)) {
+			g_scW = sd.BufferDesc.Width; g_scH = sd.BufferDesc.Height;
+			memset(g_vcKey, 0, sizeof(g_vcKey));
+			slog("pantalla %ux%u", g_scW, g_scH);
+		}
+	}
+	LONG nf = InterlockedIncrement(&g_frames);
+	g_ranThisFrame = 0;
+	if (g_imm) { pollQueries(); readbackPoll(); }
+
+	if (keyEdge(0, VK_F10)) {
+		slog("Ctrl+Mayus+F10: recargar ajustes y shaders");
+		cfgLoad(); releaseShaders(); g_shBroken = 0; g_broken = 0;
+	}
+	if (keyEdge(1, VK_F11)) {
+		static const char *names[5] = { "normal", "mapa de desenfoque", "solo copia de la imagen", "solo calculo (sin escribir)", "solo deteccion" };
+		g_cfg.debug = (g_cfg.debug + 1) % 5;
+		slog("Ctrl+Mayus+F11: depuracion %d (%s)", g_cfg.debug, names[g_cfg.debug]);
+	}
+	if (keyEdge(2, VK_F12)) { g_cfg.enabled = !g_cfg.enabled; slog("Ctrl+Mayus+F12: efecto %s", g_cfg.enabled ? "encendido" : "apagado"); }
+
+	ULONGLONG now = GetTickCount64();
+	if (!g_lastStat) g_lastStat = now;
+	if (now - g_lastStat >= 10000) {
+		LONG f = nf - g_lastFrames; if (f <= 0) f = 1;
+		double s = (double)(now - g_lastStat) / 1000.0;
+		slog("estado %.0fs: %.1f fps | tone mapping visto %ld, LensDOF aplicado %ld | sin profundidad %ld, sin datos de vista %ld, errores %ld | GPU %.3f ms/fotograma (%d medidas) | %s",
+		     s, f / s, (long)InterlockedExchange(&g_toneSeen, 0), (long)InterlockedExchange(&g_runs, 0),
+		     (long)InterlockedExchange(&g_skipNoDepth, 0), (long)InterlockedExchange(&g_skipNoView, 0), (long)InterlockedExchange(&g_skipErr, 0),
+		     g_gpuMsN ? g_gpuMsSum / g_gpuMsN : 0.0, g_gpuMsN, g_cfg.enabled ? "encendido" : "apagado");
+		if (g_haveState) {
+			static const char *orig[4] = { "centro", "modelo", "externo", "fijo" };
+			int o = (int)(g_lastState[10] + 0.5f); if (o < 0 || o > 3) o = 0;
+			slog("  enfoque %.1f m (buscado %.1f m en %s, punto %.0f,%.0f), k %.4f, radio de muestreo %.2f px, distancias %.1f-%.1f m, FOV %.2f grados%s",
+			     g_lastState[0], g_lastState[1], orig[o], g_lastState[8], g_lastState[9], g_lastState[2], g_lastState[3],
+			     g_lastState[4], g_lastState[5], g_lastState[6] * 57.29578f, g_lastState[7] > 0.5f ? "" : " (sin calcular)");
+		}
+		g_gpuMsSum = 0; g_gpuMsN = 0;
+		g_lastStat = now; g_lastFrames = nf;
+	}
+}
+
+static HRESULT STDMETHODCALLTYPE h_Present(IDXGISwapChain *sc, UINT si, UINT fl) {
+	if (!(fl & DXGI_PRESENT_TEST)) onPresent(sc);
+	return o_Present(sc, si, fl);
+}
+static HRESULT STDMETHODCALLTYPE h_Present1(IDXGISwapChain1 *sc, UINT si, UINT fl, const DXGI_PRESENT_PARAMETERS *pp) {
+	if (!(fl & DXGI_PRESENT_TEST)) onPresent((IDXGISwapChain *)sc);
+	return o_Present1(sc, si, fl, pp);
+}
+
+static int hookAt(void *target, void *detour, void **orig, const char *name) {
+	MH_STATUS s = MH_CreateHook(target, detour, orig);
+	if (s != MH_OK) { slog("gancho %s: error MinHook %d", name, (int)s); return 0; }
+	return 1;
+}
+
+static void install(void) {
+	slog("LensDOF %s: instalando ganchos (proceso %lu)", LENSDOF_VERSION, (unsigned long)GetCurrentProcessId());
+	HWND w = CreateWindowExW(0, L"STATIC", L"LensDOF", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, NULL, NULL, NULL, NULL);
+	if (!w) { slog("ventana de prueba: error %lu", (unsigned long)GetLastError()); return; }
+	DXGI_SWAP_CHAIN_DESC sd; memset(&sd, 0, sizeof(sd));
+	sd.BufferCount = 1; sd.BufferDesc.Width = 64; sd.BufferDesc.Height = 64;
+	sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+	sd.OutputWindow = w; sd.SampleDesc.Count = 1; sd.Windowed = TRUE; sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+	ID3D11Device *dev = NULL; ID3D11DeviceContext *ctx = NULL; IDXGISwapChain *sc = NULL;
+	D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0, got;
+	HRESULT hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &fl, 1, D3D11_SDK_VERSION, &sd, &sc, &dev, &got, &ctx);
+	if (FAILED(hr)) { slog("dispositivo de prueba: 0x%08lx", (unsigned long)hr); DestroyWindow(w); return; }
+	MH_STATUS ms = MH_Initialize();
+	if (ms == MH_OK || ms == MH_ERROR_ALREADY_INITIALIZED) {
+		int ok = 1;
+		ok &= hookAt((void *)ctx->lpVtbl->Draw, (void *)h_Draw, (void **)&o_Draw, "Draw");
+		ok &= hookAt((void *)ctx->lpVtbl->OMSetRenderTargets, (void *)h_OMSetRT, (void **)&o_OMSetRT, "OMSetRenderTargets");
+		ok &= hookAt((void *)ctx->lpVtbl->OMSetRenderTargetsAndUnorderedAccessViews, (void *)h_OMSetRTUAV, (void **)&o_OMSetRTUAV, "OMSetRenderTargetsAndUAVs");
+		ok &= hookAt((void *)sc->lpVtbl->Present, (void *)h_Present, (void **)&o_Present, "Present");
+		IDXGISwapChain1 *sc1 = NULL;
+		if (SUCCEEDED(IDXGISwapChain_QueryInterface(sc, &IID_IDXGISwapChain1, (void **)&sc1)) && sc1) {
+			ok &= hookAt((void *)sc1->lpVtbl->Present1, (void *)h_Present1, (void **)&o_Present1, "Present1");
+			IDXGISwapChain1_Release(sc1);
+		}
+		ms = MH_EnableHook(MH_ALL_HOOKS);
+		slog("ganchos %s (MinHook %d)", ok ? "puestos" : "puestos con errores", (int)ms);
+	} else slog("MinHook: error %d", (int)ms);
+	ID3D11DeviceContext_Release(ctx); IDXGISwapChain_Release(sc); ID3D11Device_Release(dev);
+	DestroyWindow(w);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Entrada desde Lua y DllMain                                                 */
+/* ------------------------------------------------------------------------- */
+static void initPaths(void) {
+	GetModuleFileNameW(g_self, g_dir, MAX_PATH);
+	wchar_t *s = wcsrchr(g_dir, L'\\'); if (s) *s = 0;
+	wcscpy(g_logs, g_dir);
+	for (int i = 0; i < 2; i++) { s = wcsrchr(g_logs, L'\\'); if (s) *s = 0; }
+	wcscat(g_logs, L"\\Logs");
+}
+
+__declspec(dllexport) int luaopen_lensdof(void *L) {
+	(void)L;
+	if (InterlockedExchange(&g_started, 1)) return 0;
+	initPaths();
+	QueryPerformanceFrequency(&g_qpf);
+	wchar_t p[MAX_PATH];
+	swprintf(p, MAX_PATH, L"%ls\\LensDOF.off", g_dir);
+	if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) return 0;
+	swprintf(p, MAX_PATH, L"%ls\\LensDOF.log", g_logs);
+	g_log = _wfopen(p, L"w");
+	cfgLoad();
+	install();
+	return 0;
+}
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD r, LPVOID x) {
+	(void)x;
+	if (r == DLL_PROCESS_ATTACH) { g_self = h; DisableThreadLibraryCalls(h); InitializeCriticalSection(&g_logCs); }
+	return TRUE;
+}
