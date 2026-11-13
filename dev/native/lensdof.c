@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.5.1"
+#define LENSDOF_VERSION "0.5.2"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -345,7 +345,7 @@ static ID3D11BlendState *g_bs;
 static UINT g_resW, g_resH;
 static DXGI_FORMAT g_resFmt;
 
-static ID3D11ComputeShader *g_csFocus, *g_csDown, *g_csPre, *g_csBokeh, *g_csFilter, *g_csBright, *g_csStreak, *g_csGBlur;
+static ID3D11ComputeShader *g_csFocus, *g_csDown, *g_csPre, *g_csBokeh, *g_csFilter, *g_csBright, *g_csStreak, *g_csGBlur, *g_csSunReduce;
 static ID3D11VertexShader *g_vsFull;
 static ID3D11PixelShader *g_psComp;
 static UINT g_shMs = 0;		/* MSAA con el que se compilaron los shaders (0 = sin compilar) */
@@ -396,7 +396,7 @@ static ID3DBlob *compileOne(const char *src, size_t n, const char *entry, const 
 }
 
 static void releaseShaders(void) {
-	SAFE_RELEASE(g_csFocus); SAFE_RELEASE(g_csDown); SAFE_RELEASE(g_csPre); SAFE_RELEASE(g_csBokeh); SAFE_RELEASE(g_csFilter); SAFE_RELEASE(g_csBright); SAFE_RELEASE(g_csStreak); SAFE_RELEASE(g_csGBlur); SAFE_RELEASE(g_vsFull); SAFE_RELEASE(g_psComp);
+	SAFE_RELEASE(g_csFocus); SAFE_RELEASE(g_csDown); SAFE_RELEASE(g_csPre); SAFE_RELEASE(g_csBokeh); SAFE_RELEASE(g_csFilter); SAFE_RELEASE(g_csBright); SAFE_RELEASE(g_csStreak); SAFE_RELEASE(g_csGBlur); SAFE_RELEASE(g_csSunReduce); SAFE_RELEASE(g_vsFull); SAFE_RELEASE(g_psComp);
 	g_shMs = 0;
 }
 
@@ -425,6 +425,7 @@ static int buildShaders(UINT ms) {
 	MKCS(g_csBright, "CS_Bright")
 	MKCS(g_csStreak, "CS_Streak")
 	MKCS(g_csGBlur, "CS_GBlur")
+	MKCS(g_csSunReduce, "CS_SunReduce")
 #undef MKCS
 	b = compileOne(src, n, "VS_Full", "vs_5_0", ms, g_cfg.transpose);
 	if (b) { hr = ID3D11Device_CreateVertexShader(g_dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &g_vsFull);
@@ -502,18 +503,18 @@ static int buildFixed(void) {
 	D3D11_BUFFER_DESC bd; memset(&bd, 0, sizeof(bd));
 	bd.ByteWidth = 192; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_params))) return 0;
-	float zero[12] = {0};
+	float zero[20] = {0};
 	memset(&bd, 0, sizeof(bd));
-	bd.ByteWidth = 48; bd.Usage = D3D11_USAGE_DEFAULT;
+	bd.ByteWidth = 80; bd.Usage = D3D11_USAGE_DEFAULT;
 	bd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 	/* bufer tipado R32_FLOAT (12 valores): leer un UAV tipado en D3D11 solo esta garantizado con formatos de 32 bits de un canal */
 	D3D11_SUBRESOURCE_DATA sd = { zero, 0, 0 };
 	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, &sd, &g_state))) return 0;
 	D3D11_SHADER_RESOURCE_VIEW_DESC svd; memset(&svd, 0, sizeof(svd));
-	svd.Format = DXGI_FORMAT_R32_FLOAT; svd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; svd.Buffer.FirstElement = 0; svd.Buffer.NumElements = 12;
+	svd.Format = DXGI_FORMAT_R32_FLOAT; svd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; svd.Buffer.FirstElement = 0; svd.Buffer.NumElements = 20;
 	if (FAILED(ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_state, &svd, &g_stateSrv))) return 0;
 	D3D11_UNORDERED_ACCESS_VIEW_DESC uvd; memset(&uvd, 0, sizeof(uvd));
-	uvd.Format = DXGI_FORMAT_R32_FLOAT; uvd.ViewDimension = D3D11_UAV_DIMENSION_BUFFER; uvd.Buffer.FirstElement = 0; uvd.Buffer.NumElements = 12;
+	uvd.Format = DXGI_FORMAT_R32_FLOAT; uvd.ViewDimension = D3D11_UAV_DIMENSION_BUFFER; uvd.Buffer.FirstElement = 0; uvd.Buffer.NumElements = 20;
 	if (FAILED(ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_state, &uvd, &g_stateUav))) return 0;
 	D3D11_SAMPLER_DESC sm; memset(&sm, 0, sizeof(sm));
 	sm.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_MIRROR;
@@ -536,7 +537,7 @@ static int buildFixed(void) {
 		ID3D11Device_CreateQuery(g_dev, &q, &g_qEnd[i]);
 	}
 	memset(&bd, 0, sizeof(bd));
-	bd.ByteWidth = 48; bd.Usage = D3D11_USAGE_STAGING; bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	bd.ByteWidth = 80; bd.Usage = D3D11_USAGE_STAGING; bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_stateRead))) g_stateRead = NULL;
 	return 1;
 }
@@ -735,7 +736,7 @@ static void stateRestore(ID3D11DeviceContext *c, StateBlock *b) {
 
 /* lectura (sin esperar) del estado de la GPU para el registro */
 static int g_readPending;
-static float g_lastState[12];
+static float g_lastState[20];
 static int g_haveState;
 static ULONGLONG g_lastRunTick;	/* ultima vez que se aplico el efecto */
 
@@ -869,18 +870,16 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_CSSetShaderResources(c, 0, 8, s);
 		/* pasos: {sombreador, origen (t7), destino, separacion, direccion / suavizado vertical}
 		   entorno: imagen difuminada g_half -> g_fl1 -> g_fl2 (sigma 16 px); luces: g_fl3 (CS_Bright con g_fl2 en t7);
-		   fantasmas: g_fl3 -> g_fl1 -> g_fl2 (sigma 8 px);  raya: g_fl3 -> g_fl1 -> g_fl3 -> g_fl1 */
+		   raya: g_fl3 -> g_fl1 -> g_fl3 -> g_fl1. Los fantasmas no usan imagen: CS_SunReduce (abajo) */
 		int gh = P[36] > 1.0e-4f, sk = P[34] > 1.0e-4f;
-		struct { ID3D11ComputeShader *cs; ID3D11ShaderResourceView *src; ID3D11UnorderedAccessView *dst; float step, dir; int on; } st[8] = {
+		struct { ID3D11ComputeShader *cs; ID3D11ShaderResourceView *src; ID3D11UnorderedAccessView *dst; float step, dir; int on; } st[6] = {
 			{ g_csGBlur, g_halfSrv, g_fl1Uav, 4.0f, 0.0f, 1 },
 			{ g_csGBlur, g_fl1Srv, g_fl2Uav, 4.0f, 1.0f, 1 },
 			{ g_csBright, g_fl2Srv, g_fl3Uav, 1.0f, 0.0f, 1 },
-			{ g_csGBlur, g_fl3Srv, g_fl1Uav, 2.0f, 0.0f, gh },
-			{ g_csGBlur, g_fl1Srv, g_fl2Uav, 2.0f, 1.0f, gh },
 			{ g_csStreak, g_fl3Srv, g_fl1Uav, 1.0f, 0.0f, sk },
 			{ g_csStreak, g_fl1Srv, g_fl3Uav, 9.0f, 0.0f, sk },
 			{ g_csStreak, g_fl3Srv, g_fl1Uav, 81.0f, 1.0f, sk } };
-		for (int k = 0; k < 8; ++k) {
+		for (int k = 0; k < 6; ++k) {
 			if (!st[k].on) continue;
 			P[41] = st[k].step < 1.0f ? 1.0f : st[k].step; P[42] = st[k].dir;
 			ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)g_params, 0, NULL, P, 0, 0);
@@ -891,6 +890,18 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 			ID3D11DeviceContext_Dispatch(c, (hw + 7) / 8, (hh + 7) / 8, 1);
 			ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
 			ID3D11DeviceContext_CSSetShaderResources(c, 7, 1, nullS);
+			if (k == 2 && gh) {
+				/* fantasmas: posicion, energia y color de la luz dominante (suma de g_fl3), en el estado (u0) */
+				ID3D11DeviceContext_CSSetShaderResources(c, 7, 1, &g_fl3Srv);
+				ID3D11DeviceContext_CSSetShaderResources(c, 3, 1, nullS);
+				ID3D11UnorderedAccessView *u3[1] = { g_stateUav };
+				ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 1, u3, NULL);
+				ID3D11DeviceContext_CSSetShader(c, g_csSunReduce, NULL, 0);
+				ID3D11DeviceContext_Dispatch(c, 1, 1, 1);
+				ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
+				ID3D11DeviceContext_CSSetShaderResources(c, 3, 1, &g_stateSrv);
+				ID3D11DeviceContext_CSSetShaderResources(c, 7, 1, nullS);
+			}
 		}
 		ID3D11DeviceContext_CSSetShaderResources(c, 0, 9, nullS);
 		ID3D11DeviceContext_CSSetShader(c, NULL, NULL, 0);
@@ -908,7 +919,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		ID3D11DeviceContext_VSSetShader(c, g_vsFull, NULL, 0);
 		ID3D11DeviceContext_PSSetShader(c, g_psComp, NULL, 0);
-		ID3D11ShaderResourceView *s[9] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, g_bokeh2Srv, g_stencilSrv, NULL, g_fl1Srv, g_fl2Srv };
+		ID3D11ShaderResourceView *s[9] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, g_bokeh2Srv, g_stencilSrv, NULL, g_fl1Srv, NULL };
 		ID3D11DeviceContext_PSSetShaderResources(c, 0, 9, s);
 		ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &g_samp);
 		ID3D11DeviceContext_Draw(c, 3, 0);
@@ -1289,7 +1300,7 @@ static int l_info(lua_State *L) {
 	Config c = g_cfg;
 	char prof[48]; snprintf(prof, sizeof(prof), "%s", g_prof[g_curProf].name);
 	float f = fEff(), fo = g_prof[g_curProf].fopen, ext = extFocusNow();
-	float st[12]; memcpy(st, g_lastState, sizeof(st));
+	float st[20]; memcpy(st, g_lastState, sizeof(st));
 	int have = g_haveState, pi = g_curProf + 1, pn = g_nprof;
 	LeaveCriticalSection(&g_cs);
 	int o = (int)(st[10] + 0.5f); if (o < 0 || o > 3) o = 0;

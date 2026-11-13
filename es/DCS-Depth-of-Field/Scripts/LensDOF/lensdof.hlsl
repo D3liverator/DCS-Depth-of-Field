@@ -14,7 +14,8 @@
 //   CS_Filter    media resolucion: quita grano del bokeh (3x3 que respeta la profundidad)
 //   CS_Bright    media resolucion: luces fuertes (para los destellos)
 //   CS_Streak    media resolucion: raya horizontal de las luces (dos pasadas)
-//   CS_GBlur     media resolucion: luces fuertes difuminadas para los fantasmas (horizontal y vertical)
+//   CS_GBlur     media resolucion: imagen difuminada (entorno de las luces), horizontal y vertical
+//   CS_SunReduce un grupo: posicion, energia y color de la luz dominante (fantasmas)
 //   PS_Composite resolucion completa: ampliacion bilateral y mezcla con la imagen nitida; respiracion de foco,
 //                aberracion cromatica lateral, vineteo y destellos
 // Definiciones que pone la DLL: MSAA_SAMPLES (1, 2, 4, 8) y, si C6_TRANSPOSE, matrices traspuestas.
@@ -98,7 +99,9 @@ cbuffer LensParams : register(b0)
 //   [0] = (enfoque suavizado m, enfoque buscado m, k, radio de muestreo px completos)
 //   [1] = (distancia minima, distancia maxima, fov rad, 1 si es valido)
 //   [2] = (punto de enfoque x, y en px, origen: 0 centro / 1 modelo / 2 externo / 3 fijo, luminancia media de la imagen)
-// (bufer tipado R32_FLOAT de 12 valores: la lectura de un UAV tipado solo esta garantizada en D3D11 con R32)
+//   [3] = (luz dominante x, y en uv, energia relativa 0..1, 1 si es valido)    (CS_SunReduce; fantasmas)
+//   [4] = (color de la luz dominante, normalizado a luminancia 1; 0)
+// (bufer tipado R32_FLOAT de 20 valores: la lectura de un UAV tipado solo esta garantizada en D3D11 con R32)
 RWBuffer<float> uState : register(u0);
 Buffer<float>   sState : register(t3);
 float4 stateAt(uint i) { return float4(sState[i * 4], sState[i * 4 + 1], sState[i * 4 + 2], sState[i * 4 + 3]); }
@@ -120,7 +123,6 @@ Texture2D<float4> tHalf  : register(t2);	// media resolucion: rgb color, a = CoC
 Texture2D<float4> tBokeh : register(t4);	// media resolucion: rgb bokeh, a = cobertura de lo de delante
 Texture2D<float4> tPre   : register(t6);	// media resolucion: color prefiltrado para la recogida
 Texture2D<float4> tFlare : register(t7);	// media resolucion: raya de las luces fuertes (CS_Bright + CS_Streak)
-Texture2D<float4> tGhost : register(t8);	// media resolucion: luces fuertes difuminadas (fuente de los fantasmas)
 SamplerState sLinear : register(s0);
 
 RWTexture2D<float4> uHalf  : register(u1);
@@ -480,8 +482,10 @@ void CS_Streak(uint3 id : SV_DispatchThreadID)
 		float w = (1.0 - abs((float)k) / 9.0) * exp(-abs(dx) / (len * 0.35));
 		int qx = clamp((int)id.x + (int)dx, 0, lim.x);
 		float3 c = tFlare.Load(int3(qx, id.y, 0)).rgb;
-		if (eBlurDir > 0.5) {
-			c = c * 0.5 + (tFlare.Load(int3(qx, max((int)id.y - 1, 0), 0)).rgb + tFlare.Load(int3(qx, min((int)id.y + 1, lim.y), 0)).rgb) * 0.25;
+		if (eBlurDir > 0.5) {	// ultima pasada: suavizado vertical (1 4 6 4 1)
+			c = c * 0.375
+			  + (tFlare.Load(int3(qx, max((int)id.y - 1, 0), 0)).rgb + tFlare.Load(int3(qx, min((int)id.y + 1, lim.y), 0)).rgb) * 0.25
+			  + (tFlare.Load(int3(qx, max((int)id.y - 2, 0), 0)).rgb + tFlare.Load(int3(qx, min((int)id.y + 2, lim.y), 0)).rgb) * 0.0625;
 		}
 		acc += c * w;
 		wsum += w;
@@ -505,6 +509,43 @@ void CS_GBlur(uint3 id : SV_DispatchThreadID)
 		wsum += w;
 	}
 	uBokeh[id.xy] = float4(acc / wsum, 1.0);
+}
+
+// luz dominante: suma de las luces fuertes (t7) ponderada por su brillo. Los fantasmas se dibujan a partir de ella
+// (discos limpios, ver ghostsAt), asi no toman la forma de lo brillante ni dependen de su tamano.
+#define SR 16
+groupshared float4 gsA[SR * SR];	// suma de luminancia, x, y
+groupshared float4 gsC[SR * SR];	// suma de color
+[numthreads(SR, SR, 1)]
+void CS_SunReduce(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
+{
+	float4 a = 0;
+	float4 cc = 0;
+	for (uint y = gt.y; y < (uint)pHalf.y; y += SR) {
+		for (uint x = gt.x; x < (uint)pHalf.x; x += SR) {
+			float3 c = tFlare.Load(int3(x, y, 0)).rgb;
+			float l = lumOf(c);
+			a += float4(l, l * ((float)x + 0.5), l * ((float)y + 0.5), 0);
+			cc.rgb += c;
+		}
+	}
+	gsA[gi] = a; gsC[gi] = cc;
+	GroupMemoryBarrierWithGroupSync();
+	[unroll] for (uint s2 = SR * SR / 2; s2 > 0; s2 >>= 1) {
+		if (gi < s2) { gsA[gi] += gsA[gi + s2]; gsC[gi] += gsC[gi + s2]; }
+		GroupMemoryBarrierWithGroupSync();
+	}
+	if (gi != 0) return;
+	float4 t = gsA[0];
+	float thr = eFlareThr * max(stateAt(2).w, 1.0e-3);
+	float q = saturate(t.x / (thr * 200.0));			// el sol entero: 1; un reflejo pequeno: casi 0
+	float2 pos = (t.x > 1.0e-6) ? t.yz / t.x / pHalf : float2(0.5, 0.5);
+	float3 col = gsC[0].rgb / max(lumOf(gsC[0].rgb), 1.0e-6);
+	float qPrev = uState[14];
+	float a2 = saturate(1.0 - exp(-pDt / 0.08));		// energia suavizada (0,08 s); la posicion sigue al momento
+	if (uState[15] > 0.5) q = lerp(qPrev, q, a2);
+	stateSet(3, float4(pos, q, 1.0));
+	stateSet(4, float4(clamp(col, 0.0, 4.0), 0.0));
 }
 
 // ----- Composicion a resolucion completa -------------------------------------------------------------------
@@ -574,31 +615,36 @@ float breathScale(float S)
 	return 1.0 + eBreath * g;
 }
 
-// fantasmas: reflejos de las luces fuertes al otro lado del centro. Cada uno es un disco suave con la forma del
-// diafragma (16 tomas sobre las luces ya difuminadas), de tamano propio y con un tinte suave.
+// fantasmas: reflejos internos de la luz dominante, en la linea que la une con el centro de la imagen. Cada uno es
+// un disco con la forma del diafragma del perfil (laminas, redondez, anamorfico), borde suave algo mas brillante y
+// un poco de color en el borde. Su brillo sigue a la energia de la luz que se ve (si se tapa el sol, se apagan).
 float3 ghostsAt(float2 uv)
 {
-	// x = escala del reflejo (negativa: al otro lado del centro), y = radio (fraccion del ancho), zw = tinte (r, b)
-	static const float4 G[4] = { float4(-0.55, 0.016, 1.00, 0.80), float4(-1.15, 0.028, 0.80, 1.00),
-	                             float4(0.40, 0.010, 0.95, 0.90), float4(-1.80, 0.040, 1.00, 0.95) };
+	float4 s3 = stateAt(3);
+	if (s3.w < 0.5 || s3.z < 1.0e-3) return 0;
+	float3 src = stateAt(4).rgb;
 	float aspect = pSize.x / pSize.y;
+	// x = posicion (1 = la luz, 0 = el centro, negativo = al otro lado), y = radio (fraccion del ancho), z = brillo,
+	// w = tinte (0 calido, 1 frio)
+	static const float4 G[5] = { float4(-0.45, 0.022, 0.55, 0.2), float4(-0.95, 0.045, 0.35, 0.9), float4(0.35, 0.014, 0.50, 0.5),
+	                             float4(-1.55, 0.075, 0.22, 0.7), float4(-0.20, 0.010, 0.45, 0.0) };
 	float3 acc = 0;
-	[unroll] for (int k = 0; k < 4; ++k) {
-		float2 q = 0.5 + (uv - 0.5) / G[k].x;				// de donde viene la luz que se refleja aqui
-		if (any(q < -0.1) || any(q > 1.1)) continue;
-		float2 dq = (q - 0.5) * 2.0;
-		float fade = saturate(1.0 - dot(dq, dq) * 0.35);
-		float3 g = 0;
-		[unroll] for (int j = 0; j < 16; ++j) {
-			float fj = (float)j + 0.5;
-			float r = sqrt(fj / 16.0) * G[k].y;
-			float a = fj * 2.39996323;
-			g += tGhost.SampleLevel(sLinear, q + float2(cos(a), sin(a) * aspect) * r, 0).rgb;
-		}
-		float3 tint = float3(G[k].z, 0.92, G[k].w);
-		acc += g / 16.0 * tint * fade;
+	[unroll] for (int k = 0; k < 5; ++k) {
+		float2 cg = 0.5 + (s3.xy - 0.5) * G[k].x;
+		float2 dv = (uv - cg) * float2(1.0, 1.0 / aspect);		// en fracciones del ancho
+		float r = length(dv);
+		float R = G[k].y;
+		if (r > R * 1.3) continue;
+		float2 dir = (r > 1.0e-6) ? dv / r : float2(1.0, 0.0);
+		float Rs = R * shapeR(dir, float2(0.0, 0.0));
+		float soft = 0.18 * Rs;
+		float3 Rc = Rs * float3(1.03, 1.0, 0.97);			// borde con un poco de color
+		float3 v = 1.0 - smoothstep(Rc - soft, Rc + soft, r);
+		v *= 0.55 + 0.45 * smoothstep(0.45 * Rs, Rs, r);	// borde algo mas brillante que el centro
+		float3 tint = lerp(float3(1.0, 0.86, 0.66), float3(0.70, 0.86, 1.0), G[k].w);
+		acc += v * tint * G[k].z;
 	}
-	return acc;
+	return acc * src * s3.z * max(stateAt(2).w, 1.0e-3) * 3.0;
 }
 
 float4 PS_Composite(VSOut i) : SV_Target0

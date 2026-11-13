@@ -149,6 +149,11 @@ try:
         # un reflejo grande y muy claro (como el sol en la cabina) no da destellos: debajo de el no cambia
         nb = np.abs(f2[50:60, 20:110] - f0[50:60, 20:110]).mean()
         ok(nb < 8.0, 'un reflejo grande no da destellos (diferencia %.1f)' % nb)
+        # fantasmas: discos en la linea luz-centro (sol en uv 0.81, 0.21), no en la del reflejo grande
+        dg = (f2[132:146, 60:72] - f0[132:146, 60:72]).mean()
+        dr = np.abs(f2[142:156, 245:258] - f0[142:156, 245:258]).mean()
+        ok(dg > 2.0, 'fantasma al otro lado del centro respecto al sol (+%.1f)' % dg)
+        ok(dr < 1.5, 'ningun fantasma del reflejo grande (%.1f)' % dr)
 
         def ancho(img):
             row = img[90]

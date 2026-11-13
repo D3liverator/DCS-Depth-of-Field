@@ -46,7 +46,7 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   mapping* es el `Draw(3|4)` cuyo PS tiene t0 HDR (RGBA16F, MSAA o no), t4 una Texture3D (LUT) y RT LDR: justo antes se
   ejecuta `runLens` sobre la imagen HDR.
 - `runLens`: guarda y restaura a mano el estado del contexto (`SwapDeviceContextState` rompía el tone mapping: pantalla
-  negra), resuelve el HDR, y lanza `CS_Focus` → `CS_Down` → `CS_Pre` → `CS_Bokeh` → `CS_Filter` → (destellos: `CS_GBlur` ×2 entorno → `CS_Bright` → `CS_GBlur` ×2 fantasmas → `CS_Streak` ×3) → `PS_Composite` (que descarta lo
+  negra), resuelve el HDR, y lanza `CS_Focus` → `CS_Down` → `CS_Pre` → `CS_Bokeh` → `CS_Filter` → (destellos: `CS_GBlur` ×2 entorno → `CS_Bright` → `CS_SunReduce` → `CS_Streak` ×3) → `PS_Composite` (que descarta lo
   enfocado para no tocar las muestras MSAA de DCS). Datos de la vista: cbuffer `cPerView` en b7 (copia de
   `context.hlsl`; `gNearFarFovZoom.z` = FOV horizontal en rad).
 - Perfiles de lente: la DLL los lee, calcula con `profParams()` los valores según lo cerrado que esté el diafragma y los
@@ -60,13 +60,14 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   luz fuerte).
 - Destellos (v0.5.1): solo luces pequeñas que superan `flare_threshold` × la luminancia media de la imagen (media
   geométrica en `CS_Focus`, `uState[11]`, adaptación de 0,5 s) y 4 × su entorno (imagen difuminada, sigma 16 px de
-  media resolución). Raya en tres pasadas (1, 9, 81 px) con pesos en tienda, sin ondas; fantasmas = disco de 16 tomas
-  sobre las luces difuminadas.
+  media resolución). Raya en tres pasadas (1, 9, 81 px) con pesos en tienda, sin ondas. Fantasmas (v0.5.2): no salen
+  de la imagen; `CS_SunReduce` suma las luces fuertes (posición, energía y color de la luz dominante, `uState[12..19]`)
+  y `ghostsAt()` dibuja 5 discos con la forma del diafragma (`shapeR` sin ojo de gato) en la línea luz-centro.
 - Stencil de DCS (`common/stencil.hlsl`): bits 3-5 = tipo de superficie (1 = modelo, 5 = cabina, 7 = vacío); vista
   `X32_TYPELESS_G8X24_UINT`.
-- Estado en la GPU (`uState`, búfer tipado R32_FLOAT de 12 valores: leer un UAV tipado en D3D11 solo está garantizado
+- Estado en la GPU (`uState`, búfer tipado R32_FLOAT de 20 valores: leer un UAV tipado en D3D11 solo está garantizado
   con R32): [0] enfoque suavizado, buscado, k, radio; [1] distancias mín./máx., FOV; [2] punto de enfoque y su origen
-  (0 centro, 1 modelo, 2 externo, 3 fijo). Se lee cada 10 aplicaciones (registro y `LensDOF.info()`).
+  (0 centro, 1 modelo, 2 externo, 3 fijo) y luminancia media; [3] y [4] luz dominante (fantasmas). Se lee cada 10 aplicaciones (registro y `LensDOF.info()`).
 - **API de Lua**: `luaopen_lensdof` busca las funciones de Lua 5.1 en el módulo que la llama (`__builtin_return_address`
   → lua.dll de DCS) y crea la tabla global `LensDOF` (`focus`, `set`, `profile`, `profiles`, `aperture`, `info`). Los
   hilos de Lua y de dibujo comparten ajustes y estado con el bloqueo `g_cs`. Enfoque externo: caduca a los 0,5 s.

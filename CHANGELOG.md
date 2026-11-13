@@ -3,10 +3,32 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
-## Próxima versión
+## v0.5.2
 
-- Configurador: pestaña **Controles** con una tabla de las teclas, los botones de Touch Portal (con Camera6DOF) y los
-  archivos del mod.
+Fantasmas rehechos, a partir del vídeo de la v0.5.1. Los de la v0.5.1 tomaban la forma de toda la zona brillante
+(el sol con su halo y las nubes claras): salían manchas grandes y planas que saltaban al mover la cámara.
+
+- **Fantasmas** como en un objetivo real:
+  - un solo grupo, el de la luz dominante (normalmente el sol), en la línea que la une con el centro de la imagen;
+  - discos limpios con la forma del diafragma del perfil: ovalados en el Anamorfico, con láminas en el Hexagonal y
+    redondos en los demás;
+  - borde suave, algo más brillante, con un poco de color;
+  - su brillo sigue a la cantidad de sol que se ve: si queda tapado (hélices, fuselaje), se apagan. Un reflejo
+    pequeño apenas da fantasmas.
+- **Raya anamórfica** más suave en vertical.
+- **Configurador:**
+  - pestaña **Controles**, con una tabla de las teclas, los botones de Touch Portal (con Camera6DOF) y los archivos
+    del mod;
+  - la vista previa dibuja los fantasmas nuevos.
+
+Instalar: activa la nueva versión en OvGME. Los ajustes no cambian: puedes conservar tu `LensDOF.cfg`.
+
+Qué probar:
+- La misma escena del vídeo: el C-130 a contraluz, girando alrededor. Los fantasmas deberían ser discos limpios en
+  la línea del sol, y apagarse cuando una hélice o el avión tapen el sol.
+- Si siguen pareciendo demasiado fuertes, baja `flare` en `LensDOF.cfg` (0.5, por ejemplo).
+- Si ves discos lilas o hexágonos que no cambian con `flare = 0`, son los efectos de lente propios de DCS (opción de
+  gráficos), no de este mod.
 
 ## v0.5.1
 
