@@ -78,6 +78,12 @@ section.card h2{font:700 19px/1.2 var(--fh);margin:0 0 2px}
 canvas#prev{width:100%;height:auto;border-radius:6px;display:block;background:#000}
 .prevctl{display:grid;grid-template-columns:auto 1fr auto;gap:4px 8px;align-items:center;margin-top:8px;font-size:13px}
 .prevctl input{accent-color:var(--accent)}
+table.ctl-t{width:100%;border-collapse:collapse;margin:6px 0 14px;font-size:14px}
+table.ctl-t th,table.ctl-t td{text-align:left;padding:8px 10px;border-top:1px solid var(--line2);vertical-align:top}
+table.ctl-t th{font:600 12.5px var(--fb);color:var(--muted);text-transform:uppercase;letter-spacing:.04em;border-top:0}
+table.ctl-t td:first-child{white-space:nowrap;width:1%}
+kbd{font:600 13px var(--fm);background:var(--sunk);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:1px 6px}
+@media print{.top .actions,.tabs,.side{display:none!important} #panelAj,#panelPf{display:none!important} #panelCt{display:block!important}}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:6px;font-size:14px;z-index:60;max-width:90vw}
 .drop{position:fixed;inset:0;background:color-mix(in srgb,var(--accent) 25%,transparent);border:4px dashed var(--accent);z-index:80;display:flex;align-items:center;justify-content:center;font:700 22px var(--fh)}
 </style>
@@ -99,6 +105,7 @@ canvas#prev{width:100%;height:auto;border-radius:6px;display:block;background:#0
   <nav class="tabs" role="tablist">
     <button role="tab" id="tabAj" aria-selected="true" type="button">Ajustes <small>(LensDOF.cfg)</small><span class="dot" id="dotAj" hidden></span></button>
     <button role="tab" id="tabPf" aria-selected="false" type="button">Perfiles de lente <small>(LensDOF_perfiles.cfg)</small><span class="dot" id="dotPf" hidden></span></button>
+    <button role="tab" id="tabCt" aria-selected="false" type="button">Controles</button>
   </nav>
 </header>
 
@@ -120,6 +127,7 @@ canvas#prev{width:100%;height:auto;border-radius:6px;display:block;background:#0
       </section>
       <div id="pform"></div>
     </div>
+    <div id="panelCt" hidden></div>
   </main>
   <aside class="side">
     <div class="box" id="boxPrev" hidden>
@@ -139,6 +147,7 @@ canvas#prev{width:100%;height:auto;border-radius:6px;display:block;background:#0
         <li><b>Descargar</b> baja el archivo de la pestaña abierta: <code>LensDOF.cfg</code> o <code>LensDOF_perfiles.cfg</code>. Ponlo en esa carpeta.</li>
         <li>En DCS, <b>Ctrl+Mayús+F10</b> lo relee sin reiniciar.</li>
       </ol>
+      <p class="note">Las teclas y botones del mod están en la pestaña <b>Controles</b>.</p>
       <p class="note">Los comentarios de tus archivos se conservan. Los nombres de los perfiles, sin acentos (DCS los lee en ASCII).</p>
     </div>
   </aside>
@@ -418,12 +427,30 @@ function dirty() {
   $('dotAj').hidden = !aj; $('dotPf').hidden = !pf;
 }
 
+function renderCt() {
+  var host = $('panelCt'); host.innerHTML = '';
+  ESQ.controles.forEach(function (g) {
+    var tb = el('tbody');
+    g[2].forEach(function (r) {
+      var k = el('td');
+      // las combinaciones de teclas en <kbd>; lo demas, en negrita
+      if (/^Ctrl\+/.test(r[0])) r[0].split('+').forEach(function (p, i) { if (i) k.appendChild(document.createTextNode('+')); k.appendChild(el('kbd', { text: p })); });
+      else k.appendChild(el('b', { text: r[0] }));
+      tb.appendChild(el('tr', {}, [k, el('td', { text: r[1] })]));
+    });
+    var t = el('table', { class: 'ctl-t' }, [el('thead', {}, [el('tr', {}, [el('th', { text: 'Control' }), el('th', { text: 'Qué hace' })])]), tb]);
+    host.appendChild(el('section', { class: 'card' }, [el('h2', { text: g[0] }), el('p', { class: 'note', text: g[1] }), t]));
+  });
+}
+
 function setTab(t) {
   S.tab = t;
   $('tabAj').setAttribute('aria-selected', String(t === 'aj')); $('tabPf').setAttribute('aria-selected', String(t === 'pf'));
-  $('panelAj').hidden = t !== 'aj'; $('panelPf').hidden = t !== 'pf'; $('boxPrev').hidden = t !== 'pf';
+  $('tabCt').setAttribute('aria-selected', String(t === 'ct'));
+  $('panelAj').hidden = t !== 'aj'; $('panelPf').hidden = t !== 'pf'; $('panelCt').hidden = t !== 'ct'; $('boxPrev').hidden = t !== 'pf';
+  $('btnDescargar').hidden = t === 'ct';
   $('btnDescargar').querySelector('span').textContent = t === 'aj' ? 'Descargar LensDOF.cfg' : 'Descargar LensDOF_perfiles.cfg';
-  if (t === 'aj') renderAj(); else renderPf();
+  if (t === 'aj') renderAj(); else if (t === 'pf') renderPf(); else renderCt();
 }
 
 function download(name, text) {
@@ -553,6 +580,7 @@ function drawPrev() {
 // ----- arranque
 $('tabAj').addEventListener('click', function () { setTab('aj'); });
 $('tabPf').addEventListener('click', function () { setTab('pf'); });
+$('tabCt').addEventListener('click', function () { setTab('ct'); });
 $('btnAbrir').addEventListener('click', function () { $('archivo').click(); });
 $('archivo').addEventListener('change', function () { readFiles($('archivo').files); $('archivo').value = ''; });
 $('btnDescargar').addEventListener('click', function () {

@@ -76,3 +76,29 @@ PERFILES = [
 # valores que toma la DLL cuando un perfil no trae una clave (profDefaults en lensdof.c)
 PERFIL_DEF = dict(fopen=1.4, blades=9, rotation=0, roundness=1, open_round=1, squeeze=1, rim_front=0, rim_back=0, cateye=0,
                   field=0, ca=0, highlight=0, glow=0, vignette=0, ca_lat=0, ghosts=0, streak=0, streak_len=0.3, breathing=0)
+
+# Controles del mod para la pestaña «Controles» del configurador: [titulo, nota, [(control, que hace)]].
+# Las teclas tienen que coincidir con las de keyEdge() en lensdof.c (dev/tests/t_configurador.py lo comprueba).
+CONTROLES = [
+    ('Teclado', 'Con la ventana de DCS en primer plano. Mayús = Shift.', [
+        ('Ctrl+Mayús+F12', 'Enciende / apaga el efecto'),
+        ('Ctrl+Mayús+F9', 'Siguiente perfil de lente'),
+        ('Ctrl+Mayús+F7', 'Abre el diafragma un paso (f menor: menos zona enfocada); nunca por debajo de la apertura máxima del perfil'),
+        ('Ctrl+Mayús+F8', 'Cierra el diafragma un paso (f mayor: más zona enfocada)'),
+        ('Ctrl+Mayús+F10', 'Relee LensDOF.cfg, LensDOF_perfiles.cfg y los shaders sin reiniciar DCS'),
+        ('Ctrl+Mayús+F11', 'Siguiente modo de depuración: 0 normal, 1 mapa de desenfoque, 2 solo copia, 3 calcula sin escribir, 4 solo detecta'),
+    ]),
+    ('Touch Portal (con Camera6DOF)', 'Acción «Profundidad de campo» del plugin de Camera6DOF, cuando incluya la conexión con DCS-Depth-of-Field. Cada botón saca un aviso en pantalla.', [
+        ('Encender / apagar', 'Como Ctrl+Mayús+F12'),
+        ('Perfil siguiente / anterior', 'Cambia de perfil de lente'),
+        ('Abrir / Cerrar diafragma', 'Como Ctrl+Mayús+F7 / F8'),
+        ('Enfoque al avión (encender / apagar)', 'Enfoca el avión de la vista de avión o del seguimiento de Camera6DOF, o deja el enfoque automático de LensDOF'),
+        ('Modo de enfoque automático', 'Centro, modelo más próximo al centro o modelo más cercano a la cámara'),
+    ]),
+    ('Archivos', 'En Saved Games\\DCS\\Scripts\\LensDOF\\ (el registro, en Saved Games\\DCS\\Logs\\).', [
+        ('LensDOF.off', 'Si existe (vacío vale), LensDOF no se carga: para apagarlo sin desinstalar'),
+        ('LensDOF.cfg', 'Ajustes (pestaña Ajustes). Ctrl+Mayús+F10 los aplica'),
+        ('LensDOF_perfiles.cfg', 'Perfiles de lente (pestaña Perfiles de lente). Ctrl+Mayús+F10 los aplica'),
+        ('Logs\\LensDOF.log', 'Registro: cada 10 s fps, coste en la GPU y enfoque; cada cambio de perfil o de diafragma'),
+    ]),
+]

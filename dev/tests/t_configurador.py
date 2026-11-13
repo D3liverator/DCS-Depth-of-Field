@@ -46,6 +46,13 @@ kpe = {it['k'] for s in esquema.PERFILES for it in s[1]}
 ok(ka == kc, 'claves de los ajustes = las de la DLL (%s)' % sorted(ka ^ kc))
 ok(kpe == kp and set(esquema.PERFIL_DEF) == kp, 'claves de los perfiles = las de la DLL (%s)' % sorted((kpe | set(esquema.PERFIL_DEF)) ^ kp))
 
+# controles: cada tecla de la DLL esta en la tabla y al reves
+teclas_c = {'Ctrl+Mayús+' + k for k in re.findall(r'keyEdge\(\d+, VK_(F\d+)\)', src)}
+teclas_t = {r[0] for g in esquema.CONTROLES for r in g[2] if r[0].startswith('Ctrl+')}
+ok(teclas_c and teclas_c == teclas_t, 'tabla de controles = teclas de la DLL (%s)' % sorted(teclas_c ^ teclas_t))
+leeme = open(os.path.join(RAIZ, 'es', 'LEEME.md'), encoding='utf-8').read()
+ok(all(k.replace('Ctrl+Mayús+', '') in leeme for k in teclas_c), 'las teclas estan tambien en el LEEME')
+
 node = shutil.which('node')
 if not node:
     print('aviso: sin node no se prueba la logica')
@@ -184,6 +191,10 @@ else:
             ok(pg.input_value('.row[data-k=fnumber] input[type=number]') == '8.0' or pg.input_value('.row[data-k=fnumber] input[type=number]') == '8',
                'abrir LensDOF.cfg propio')
             shutil.rmtree(T2, ignore_errors=True)
+            pg.click('#tabCt')
+            filas = pg.locator('#panelCt table.ctl-t tbody tr').count()
+            ok(filas == sum(len(g[2]) for g in esquema.CONTROLES) and pg.locator('#panelCt kbd').count() >= 18
+               and not pg.is_visible('#btnDescargar'), 'pestaña Controles con la tabla (%d filas)' % filas)
             ok(not errores, 'sin errores en la pagina %s' % errores[:3])
             br.close()
 

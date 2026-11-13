@@ -18,7 +18,8 @@ DEST = os.path.join(RAIZ, 'es', 'DCS-Depth-of-Field-Configurador.html')
 def generar():
     esq = {'ajustes': [[s[0], s[1], s[2]] for s in esquema.AJUSTES],
            'perfiles': [[s[0], s[1]] for s in esquema.PERFILES],
-           'perfilDef': esquema.PERFIL_DEF}
+           'perfilDef': esquema.PERFIL_DEF,
+           'controles': [[g[0], g[1], [list(r) for r in g[2]]] for g in esquema.CONTROLES]}
     cfg = open(os.path.join(LENS, 'LensDOF.cfg'), encoding='ascii', newline='').read()
     perf = open(os.path.join(LENS, 'LensDOF_perfiles.cfg'), encoding='ascii', newline='').read()
     version = open(os.path.join(RAIZ, 'VERSION')).read().strip()

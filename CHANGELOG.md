@@ -3,6 +3,11 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## Próxima versión
+
+- Configurador: pestaña **Controles** con una tabla de las teclas, los botones de Touch Portal (con Camera6DOF) y los
+  archivos del mod.
+
 ## v0.5.1
 
 Destellos rehechos: en la v0.5.0 salían con cualquier cosa brillante y con muy mala calidad.

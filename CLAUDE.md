@@ -21,7 +21,9 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
     `esquema.py` (claves, límites y textos de los dos .cfg) y los .cfg del paquete (valores de partida). Va en la raíz del
     zip. Su lógica (`<script id="nucleo">`) lee y escribe los .cfg sin tocar lo que no cambia; `shapeR` y `lensParams`
     son copia del shader y de `profParams()`. Una clave nueva en la DLL va también en `esquema.py` (`t_configurador.py`
-    lo comprueba, la ejecuta en Node y la página en Chromium con Playwright).
+    lo comprueba, la ejecuta en Node y la página en Chromium con Playwright). La pestaña **Controles** (tabla de teclas,
+    botones de Touch Portal y archivos) sale de `CONTROLES` en `esquema.py`: **mantenerla al día en cada versión** que
+    cambie teclas, botones o archivos (lo pidió el usuario; la prueba exige que las teclas de `keyEdge()` estén en ella).
   - `README.txt` — descripción que muestra OvGME: **solo ASCII** y **CRLF**; primera línea `DCS-Depth-of-Field vX.Y.Z`.
   - `DCS-Depth-of-Field/` — espejo de `Saved Games\DCS`: `Scripts/Hooks/LensDOF-hook.lua` (carga la DLL con `require`;
     en `Scripts/Hooks` **solo** ese .lua: DCS ejecuta cualquier .lua de esa carpeta) y `Scripts/LensDOF/` con
@@ -95,7 +97,8 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
 ## Flujo de cada versión
 
 1. Cambios en `es/` y `dev/`.
-2. Subir la versión en `VERSION`, en el título de `es/LEEME.md` (`# DCS-Depth-of-Field vX.Y.Z`), en la primera línea de
+2. Si `CHANGELOG.md` tiene una sección `## Próxima versión` (cambios ya en `main` sin publicar), convertirla en la de
+   la versión nueva. Subir la versión en `VERSION`, en el título de `es/LEEME.md` (`# DCS-Depth-of-Field vX.Y.Z`), en la primera línea de
    `es/README.txt`, en `LENSDOF_VERSION` de `dev/native/lensdof.c` (y recompilar) y añadir la entrada
    `## vX.Y.Z` en `CHANGELOG.md` (qué cambia, qué reinstalar y qué probar).
 3. `sh dev/release.sh X.Y.Z` (comprueba la versión, la sintaxis, pasa las pruebas y crea
