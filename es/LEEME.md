@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.8.0
+# DCS-Depth-of-Field v0.8.1
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -35,8 +35,9 @@ Funciona solo: al entrar en una misión enfoca lo que haya en el centro de la im
 | Ctrl+Mayús+F9 | Siguiente perfil de lente |
 | Ctrl+Mayús+F7 / F8 | Abre / cierra el diafragma un paso (f/1.4, 2, 2.8, 4, 5.6…) |
 
-Al cambiar de perfil o de diafragma sale un **aviso en pantalla** abajo en el centro (lo dibuja el propio mod, así que
-también se ve en multijugador). Se apaga con `osd = 0`.
+Con `osd = 1` en `LensDOF.cfg`, al cambiar de perfil o de diafragma sale un **aviso en pantalla** abajo en el centro (lo
+dibuja el propio mod, así que también se ve en multijugador), y también los avisos de Camera6DOF. Viene **apagado**
+(`osd = 0`); también se enciende y se apaga desde Touch Portal.
 
 ### Enfoque
 
@@ -222,7 +223,7 @@ pulsar Ctrl+Mayús+F10.
 | `focus_spread` | 0.01 | Separación de los 5 puntos del centro (fracción del alto de la imagen) |
 | `focus_hold` | 0.6 | Segundos que se mantiene la distancia del avión enfocado si se tapa |
 | `focus_switch` | 0.4 | Segundos que otro avión tiene que estar mejor colocado para quitarle el enfoque |
-| `osd` | 1 | Aviso en pantalla al cambiar de perfil o de diafragma (y los de Camera6DOF) |
+| `osd` | 0 | Aviso en pantalla al cambiar de perfil o de diafragma (y los de Camera6DOF) |
 | `transition` | 2.0 | Segundos de la transición al tomar foco, diafragma o perfil desde Camera6DOF / Touch Portal |
 | `vignette`, `ca_lateral`, `flare`, `breathing` | 1 | Multiplicadores de los efectos de lente del perfil (0 = apagado) |
 | `flare_threshold` | 16 | Una luz pequeña da destellos si es N veces más brillante que la media de la imagen (súbelo si salen demasiados) |

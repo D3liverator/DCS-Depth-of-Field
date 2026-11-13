@@ -3,6 +3,16 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.8.1
+
+- El **aviso en pantalla** (perfil, diafragma y los avisos de Camera6DOF) viene **apagado** (`osd = 0`). Se enciende
+  con `osd = 1` en `LensDOF.cfg`, en el configurador o con el botón de Touch Portal.
+
+Instalar: activa la nueva versión en OvGME. Si guardaste tu `LensDOF.cfg`, pon en él `osd = 0` (o deja el del
+paquete).
+
+Qué probar: que no salga ningún texto al cambiar de lente o de diafragma, y que salga al encenderlo desde Touch Portal.
+
 ## v0.8.0
 
 - **Bokeh con el carácter de cada lente**, ajustado con las fotos de referencia:

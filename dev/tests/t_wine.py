@@ -164,7 +164,7 @@ try:
         ok(lejos < 2, 'primer plano: lejos del avion el fondo enfocado no cambia (%.1f)' % lejos)
 
     # aviso en pantalla (v0.7): texto abajo en el centro sobre una caja oscura; con osd = 0 no sale
-    po, _ = dibujar('aviso', 2, entorno={'LENSDOF_PRUEBA_AVISO': 'Helios 44-2  f/2.0'}, strength=100, max_radius=5, **sinfx)
+    po, _ = dibujar('aviso', 2, entorno={'LENSDOF_PRUEBA_AVISO': 'Helios 44-2  f/2.0'}, osd=1, strength=100, max_radius=5, **sinfx)
     pn0, _ = dibujar('sinaviso', 2, entorno={'LENSDOF_PRUEBA_AVISO': 'Helios 44-2  f/2.0'}, osd=0, strength=100, max_radius=5, **sinfx)
     if po is not None and pn0 is not None and imgs.get(1) is not None:
         caja = po[150:170, 90:230]
