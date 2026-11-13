@@ -77,11 +77,12 @@ try:
     imgs = {}
     sinfx = dict(vignette=0, ca_lateral=0, flare=0, breathing=0)
 
-    def dibujar(name, secs, **cfg):
+    def dibujar(name, secs, sol=None, **cfg):
         sg = sandbox(name, **cfg)
         raw = os.path.join(sg, 'img.raw')
         r = subprocess.run(['xvfb-run', '-a', 'wine', exe, winpath(os.path.join(sg, 'Scripts', 'LensDOF')), '1', winpath(raw),
-                            str(secs)], cwd=sg, env=ENV, capture_output=True, text=True, timeout=300)
+                            str(secs)] + ([str(sol[0]), str(sol[1])] if sol else []), cwd=sg, env=ENV, capture_output=True,
+                           text=True, timeout=300)
         good = 'ok' in r.stdout.split()
         ok(good, 'prueba_d3d %s' % name + ('' if good else ': ' + (r.stdout + r.stderr)[-300:]))
         img = np.frombuffer(open(raw, 'rb').read(), np.uint8).reshape(180, 320, 4)[..., :3].astype(float) if good else None
@@ -99,6 +100,7 @@ try:
             log = open(os.path.join(sg, 'Logs', 'LensDOF.log')).read()
             ok('error' not in log.lower().replace('errores 0', ''), 'registro sin errores')
             ok(re.search(r'shaders compilados \(MSAA 1\)', log) is not None, 'los shaders compilan con d3dcompiler_47')
+            ok('tone mapping: HDR en t0, LUT en t4' in log, 'tone mapping encontrado (HDR en t0, LUT en t4)')
             m = re.search(r'tone mapping visto (\d+), LensDOF aplicado (\d+)', log)
             ok(m is not None and int(m.group(2)) > 50 and m.group(1) == m.group(2), 'encuentra el tone mapping y se aplica (%s)'
                % (m and m.group(0)))
@@ -154,6 +156,12 @@ try:
         dr = np.abs(f2[142:156, 245:258] - f0[142:156, 245:258]).mean()
         ok(dg > 2.0, 'fantasma al otro lado del centro respecto al sol (+%.1f)' % dg)
         ok(dr < 1.5, 'ningun fantasma del reflejo grande (%.1f)' % dr)
+        # los fantasmas van con el sol de DCS (gSunDirV): con el sol en una zona oscura no hay fantasmas
+        f3, _ = dibujar('fx3', 2, sol=(0.2, 0.85), profile='Anamorfico', strength=100, max_radius=5, vignette=0, ca_lateral=0,
+                        flare=2, breathing=0)
+        if f3 is not None:
+            d3 = np.abs(f3[132:146, 60:72] - f0[132:146, 60:72]).mean()
+            ok(d3 < 1.0, 'fantasmas desde la direccion del sol de DCS: sol tapado / fuera de la luz, sin fantasmas (%.1f)' % d3)
 
         def ancho(img):
             row = img[90]

@@ -44,7 +44,9 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
 - La DLL engancha (MinHook sobre la vtable de un dispositivo de prueba) `Draw`, `OMSetRenderTargets*` y `Present*`. La
   profundidad de la escena es el DSV D32_S8 de tamaño completo que está puesto mientras RT0 es RGBA16F. El *tone
   mapping* es el `Draw(3|4)` cuyo PS tiene t0 HDR (RGBA16F, MSAA o no), t4 una Texture3D (LUT) y RT LDR: justo antes se
-  ejecuta `runLens` sobre la imagen HDR.
+  ejecuta `runLens` sobre la imagen HDR. HDR y LUT se buscan en t0-t7 (`maybeTonemap`); si no lo encuentra, el
+  registro dice cada 10 s qué dibujos de pantalla completa ve (`noteCandidate`). El usuario vio que con *Efectos de
+  lente* en *Ninguno* (opción de DCS) el mod no funcionaba en la v0.5.2: pendiente de confirmar con ese registro.
 - `runLens`: guarda y restaura a mano el estado del contexto (`SwapDeviceContextState` rompía el tone mapping: pantalla
   negra), resuelve el HDR, y lanza `CS_Focus` → `CS_Down` → `CS_Pre` → `CS_Bokeh` → `CS_Filter` → (destellos: `CS_GBlur` ×2 entorno → `CS_Bright` → `CS_SunReduce` → `CS_Streak` ×3) → `PS_Composite` (que descarta lo
   enfocado para no tocar las muestras MSAA de DCS). Datos de la vista: cbuffer `cPerView` en b7 (copia de
@@ -60,9 +62,11 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   luz fuerte).
 - Destellos (v0.5.1): solo luces pequeñas que superan `flare_threshold` × la luminancia media de la imagen (media
   geométrica en `CS_Focus`, `uState[11]`, adaptación de 0,5 s) y 4 × su entorno (imagen difuminada, sigma 16 px de
-  media resolución). Raya en tres pasadas (1, 9, 81 px) con pesos en tienda, sin ondas. Fantasmas (v0.5.2): no salen
-  de la imagen; `CS_SunReduce` suma las luces fuertes (posición, energía y color de la luz dominante, `uState[12..19]`)
-  y `ghostsAt()` dibuja 5 discos con la forma del diafragma (`shapeR` sin ojo de gato) en la línea luz-centro.
+  media resolución). Raya en tres pasadas (1, 9, 81 px) con pesos en tienda, sin ondas. Fantasmas (v0.5.3): no salen
+  de la imagen. Su posición es la del sol proyectado con `gSunDirV` (cPerView; ejes de cámara, z hacia delante, como
+  `PostEffects\lensGhosts.hlsl` de DCS); `CS_SunReduce` suma la luz fuerte a menos del 6 % del ancho del sol (brillo y
+  color, suavizados 0,12 s, `uState[12..19]`). Sin `gSunDirV` válido, el centro de las luces fuertes. `ghostsAt()`
+  dibuja 5 discos con la forma del diafragma (`shapeR` sin ojo de gato) en la línea sol-centro.
 - Stencil de DCS (`common/stencil.hlsl`): bits 3-5 = tipo de superficie (1 = modelo, 5 = cabina, 7 = vacío); vista
   `X32_TYPELESS_G8X24_UINT`.
 - Estado en la GPU (`uState`, búfer tipado R32_FLOAT de 20 valores: leer un UAV tipado en D3D11 solo está garantizado

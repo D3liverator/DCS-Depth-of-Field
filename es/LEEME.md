@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.5.2
+# DCS-Depth-of-Field v0.5.3
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -115,7 +115,8 @@ Además del desenfoque, cada perfil trae los efectos de su lente sobre toda la i
 - **Aberración cromática lateral:** el rojo y el azul se separan un poco hacia las esquinas.
 - **Destellos del sol:**
   - *fantasmas*: discos limpios con la forma del diafragma del perfil (ovalados en el Anamorfico, con láminas en
-    el Hexagonal). Salen en la línea que une el sol con el centro de la imagen y se apagan si el sol queda tapado;
+    el Hexagonal). Salen en la línea que une el sol con el centro de la imagen, con la posición del sol que da DCS,
+    así que se mueven suaves con la cámara. Se apagan si el sol queda tapado o sale de la imagen;
   - en el perfil Anamorfico, una **raya horizontal** azulada.
 
   Solo dan destellos las luces pequeñas que son mucho más brillantes que la media de la imagen y que su entorno: el
@@ -198,6 +199,10 @@ DCS sigue normal; manda ese archivo y `dcs.log`.
 
 - Si sale la imagen en negro o congelada: Ctrl+Mayús+F12 para apagarlo y manda el registro.
 - Si el enfoque está siempre en una distancia absurda: prueba `transpose = 1`.
+- Si no hace nada y el registro dice «tone mapping visto 0», apunta las líneas «sin tone mapping; dibujo de pantalla
+  completa visto: …» y mándalas: dicen qué dibuja DCS en tu configuración. Se vio que con *Efectos de lente* en
+  *Ninguno* (opciones de gráficos de DCS) podía no encontrarlo; con *Suciedad* funciona.
+- Los efectos de lente propios de DCS (*Destello*) se suman a los del mod: mejor dejar en DCS solo *Suciedad* o nada.
 
 ## Requisitos
 

@@ -2,7 +2,7 @@
  * Prueba de lensdof.dll en Wine (sin DCS): imita lo que DCS hace en cada fotograma, con el mismo orden y los mismos
  * formatos: escena HDR (RGBA16F, MSAA) con profundidad D32_S8 y stencil (un "avion" = modelo a AVION_M metros delante de
  * un fondo a FONDO_M), y despues el tone mapping (Draw(3) con t0 = HDR, t4 = Texture3D, b7 = cPerView, salida RGBA8).
- * Uso: prueba_d3d.exe <carpeta Scripts\LensDOF> <MSAA> <salida.raw> [segundos]
+ * Uso: prueba_d3d.exe <carpeta Scripts\LensDOF> <MSAA> <salida.raw> [segundos] [sol_u sol_v]
  * Escribe la imagen final (RGBA8, W x H) en salida.raw y devuelve 0 si todo fue bien.
  */
 #define COBJMACROS
@@ -129,6 +129,10 @@ int main(int argc, char **argv) {
 	float Pi[16]; inv4(P, Pi);
 	for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { view[64 + i * 4 + j] = P[j * 4 + i]; view[80 + i * 4 + j] = Pi[j * 4 + i]; }	/* column_major */
 	view[400] = NEAR_M; view[401] = FAR_M; view[402] = fov; view[403] = fov / 1.0471976f;
+	/* gSunDirV (direccion del sol en ejes de la camara, z hacia delante): hacia la luz fuerte de la escena (uv 0.8075, 0.2135) */
+	{ float su = argc > 6 ? (float)atof(argv[5]) : 0.8075f, sv = argc > 6 ? (float)atof(argv[6]) : 0.2135f;
+	  float sx = (su * 2 - 1) / xs, sy = (1 - sv * 2) / ys, n = sqrtf(sx * sx + sy * sy + 1);
+	  view[384] = sx / n; view[385] = sy / n; view[386] = 1 / n; }
 	D3D11_BUFFER_DESC bd; memset(&bd, 0, sizeof(bd)); bd.ByteWidth = sizeof(view); bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	D3D11_SUBRESOURCE_DATA srd = { view, 0, 0 };
 	ID3D11Buffer *viewCb; ID3D11Device_CreateBuffer(dev, &bd, &srd, &viewCb);

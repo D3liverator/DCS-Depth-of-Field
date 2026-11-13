@@ -3,6 +3,26 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.5.3
+
+- **Fantasmas sin saltos:** su posición sale ahora de la dirección del sol que da DCS, la misma que usan sus propios
+  efectos de lente. Se mueven suaves y predecibles con la cámara, siempre en la línea sol-centro. Su brillo sigue siendo
+  la luz que se ve alrededor del sol: se apagan suaves si una hélice o el avión lo tapan, o si sale de la imagen. En la
+  v0.5.2 seguían al centro de todas las luces fuertes, que saltaba de un reflejo a otro.
+- **Detección del tone mapping más flexible:** busca la imagen HDR y la LUT de color en cualquier ranura (t0-t7), no
+  solo en t0 y t4. Con *Efectos de lente* en *Ninguno*, DCS podía dibujar de otra forma y el mod no hacía nada.
+- **Diagnóstico:** si no encuentra el tone mapping, el registro (cada 10 s) dice qué dibujos de pantalla completa ve
+  DCS, para poder adaptarlo.
+
+Instalar: activa la nueva versión en OvGME. Los ajustes no cambian.
+
+Qué probar:
+- El vuelo del vídeo: los fantasmas deben moverse suaves con la cámara, en la línea del sol.
+- Pon *Efectos de lente* en *Ninguno* en DCS y mira si el mod funciona. Si no, manda `Logs\LensDOF.log`: las líneas
+  «sin tone mapping; dibujo de pantalla completa visto…» dicen qué cambia.
+- Si dejas *Efectos de lente* en *Destello* o *Suciedad+Destello*, DCS añade sus propios fantasmas a los del mod. Mejor
+  *Suciedad* o *Ninguno*.
+
 ## v0.5.2
 
 Fantasmas rehechos, a partir del vídeo de la v0.5.1. Los de la v0.5.1 tomaban la forma de toda la zona brillante

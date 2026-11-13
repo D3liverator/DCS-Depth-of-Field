@@ -15,7 +15,7 @@
 //   CS_Bright    media resolucion: luces fuertes (para los destellos)
 //   CS_Streak    media resolucion: raya horizontal de las luces (dos pasadas)
 //   CS_GBlur     media resolucion: imagen difuminada (entorno de las luces), horizontal y vertical
-//   CS_SunReduce un grupo: posicion, energia y color de la luz dominante (fantasmas)
+//   CS_SunReduce un grupo: posicion del sol (gSunDirV), brillo y color de su luz (fantasmas)
 //   PS_Composite resolucion completa: ampliacion bilateral y mezcla con la imagen nitida; respiracion de foco,
 //                aberracion cromatica lateral, vineteo y destellos
 // Definiciones que pone la DLL: MSAA_SAMPLES (1, 2, 4, 8) y, si C6_TRANSPOSE, matrices traspuestas.
@@ -99,8 +99,8 @@ cbuffer LensParams : register(b0)
 //   [0] = (enfoque suavizado m, enfoque buscado m, k, radio de muestreo px completos)
 //   [1] = (distancia minima, distancia maxima, fov rad, 1 si es valido)
 //   [2] = (punto de enfoque x, y en px, origen: 0 centro / 1 modelo / 2 externo / 3 fijo, luminancia media de la imagen)
-//   [3] = (luz dominante x, y en uv, energia relativa 0..1, 1 si es valido)    (CS_SunReduce; fantasmas)
-//   [4] = (color de la luz dominante, normalizado a luminancia 1; 0)
+//   [3] = (sol o luz dominante x, y en uv, energia relativa 0..1, 1 si es valido)    (CS_SunReduce; fantasmas)
+//   [4] = (color de esa luz, normalizado a luminancia 1; 1 si la posicion es la del sol de DCS)
 // (bufer tipado R32_FLOAT de 20 valores: la lectura de un UAV tipado solo esta garantizada en D3D11 con R32)
 RWBuffer<float> uState : register(u0);
 Buffer<float>   sState : register(t3);
@@ -511,22 +511,45 @@ void CS_GBlur(uint3 id : SV_DispatchThreadID)
 	uBokeh[id.xy] = float4(acc / wsum, 1.0);
 }
 
-// luz dominante: suma de las luces fuertes (t7) ponderada por su brillo. Los fantasmas se dibujan a partir de ella
-// (discos limpios, ver ghostsAt), asi no toman la forma de lo brillante ni dependen de su tamano.
+// Fantasmas: su posicion es la del sol en la pantalla, que se calcula con la direccion del sol que da DCS (gSunDirV,
+// en ejes de la camara, z hacia delante; la misma que usan sus propios fantasmas, PostEffects\lensGhosts.hlsl). Asi
+// se mueven suaves y sin saltos con la camara. Su brillo es la luz fuerte que se ve alrededor del sol (si lo tapa
+// una helice o el avion, se apagan). Si DCS no da la direccion del sol, se usa el centro de las luces fuertes.
 #define SR 16
-groupshared float4 gsA[SR * SR];	// suma de luminancia, x, y
-groupshared float4 gsC[SR * SR];	// suma de color
+groupshared float4 gsA[SR * SR];	// suma de luminancia, x, y, luminancia cerca del sol
+groupshared float4 gsC[SR * SR];	// suma de color (cerca del sol, o de todo si no hay sol)
+
+// posicion del sol en uv; w = 1 si la direccion es valida y el sol esta delante de la camara
+float4 sunScreen()
+{
+	float3 d = gSunDirV;
+	if (dot(d, d) < 0.25 || d.z <= 0.02) return float4(0.5, 0.5, 0.0, 0.0);
+#ifdef C6_TRANSPOSE
+	float4 cp = mul(gProj, float4(d, 0.0));
+#else
+	float4 cp = mul(float4(d, 0.0), gProj);
+#endif
+	if (!(cp.w > 1.0e-4)) return float4(0.5, 0.5, 0.0, 0.0);
+	float2 ndc = cp.xy / cp.w;
+	return float4(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5, d.z, 1.0);
+}
+
 [numthreads(SR, SR, 1)]
 void CS_SunReduce(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 {
+	float4 sun = sunScreen();
+	float rad = 0.06 * pHalf.x;						// zona del sol: 6 % del ancho
+	float2 sunPx = sun.xy * pHalf;
 	float4 a = 0;
 	float4 cc = 0;
 	for (uint y = gt.y; y < (uint)pHalf.y; y += SR) {
 		for (uint x = gt.x; x < (uint)pHalf.x; x += SR) {
 			float3 c = tFlare.Load(int3(x, y, 0)).rgb;
 			float l = lumOf(c);
-			a += float4(l, l * ((float)x + 0.5), l * ((float)y + 0.5), 0);
-			cc.rgb += c;
+			float2 p = float2(x, y) + 0.5;
+			float near = (sun.w > 0.5 && length(p - sunPx) < rad) ? 1.0 : 0.0;
+			a += float4(l, l * p.x, l * p.y, l * near);
+			cc.rgb += c * ((sun.w > 0.5) ? near : 1.0);
 		}
 	}
 	gsA[gi] = a; gsC[gi] = cc;
@@ -538,14 +561,30 @@ void CS_SunReduce(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 	if (gi != 0) return;
 	float4 t = gsA[0];
 	float thr = eFlareThr * max(stateAt(2).w, 1.0e-3);
-	float q = saturate(t.x / (thr * 200.0));			// el sol entero: 1; un reflejo pequeno: casi 0
-	float2 pos = (t.x > 1.0e-6) ? t.yz / t.x / pHalf : float2(0.5, 0.5);
+	float2 pos;
+	float e;
+	float smoothT;
+	if (sun.w > 0.5) {
+		pos = sun.xy;									// exacta: sigue a la camara sin retraso ni saltos
+		e = t.w;
+		smoothT = 0.12;
+	} else {
+		pos = (t.x > 1.0e-6) ? t.yz / t.x / pHalf : float2(0.5, 0.5);
+		e = t.x;
+		smoothT = 0.25;
+		float2 pp = float2(uState[12], uState[13]);
+		if (uState[15] > 0.5 && uState[14] > 0.01) pos = lerp(pp, pos, saturate(1.0 - exp(-pDt / 0.15)));
+	}
+	float q = saturate(e / (thr * 200.0));			// el sol entero: 1; un reflejo pequeno: casi 0
 	float3 col = gsC[0].rgb / max(lumOf(gsC[0].rgb), 1.0e-6);
-	float qPrev = uState[14];
-	float a2 = saturate(1.0 - exp(-pDt / 0.08));		// energia suavizada (0,08 s); la posicion sigue al momento
-	if (uState[15] > 0.5) q = lerp(qPrev, q, a2);
+	float ak = saturate(1.0 - exp(-pDt / smoothT));
+	if (uState[15] > 0.5) {
+		q = lerp(uState[14], q, ak);				// el brillo cambia suave (helices que tapan el sol)
+		if (lumOf(gsC[0].rgb) < 1.0e-6) col = float3(uState[16], uState[17], uState[18]);
+		else col = lerp(float3(uState[16], uState[17], uState[18]), col, ak);
+	}
 	stateSet(3, float4(pos, q, 1.0));
-	stateSet(4, float4(clamp(col, 0.0, 4.0), 0.0));
+	stateSet(4, float4(clamp(col, 0.0, 4.0), sun.w));
 }
 
 // ----- Composicion a resolucion completa -------------------------------------------------------------------

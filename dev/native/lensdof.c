@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.5.2"
+#define LENSDOF_VERSION "0.5.3"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -961,40 +961,63 @@ static void pollQueries(void) {
 /* ------------------------------------------------------------------------- */
 /* Deteccion del tone mapping (en cada Draw de pantalla completa)              */
 /* ------------------------------------------------------------------------- */
+/* Candidatos que no se aceptaron como tone mapping (para el registro cuando no se encuentra): hasta 3 distintos */
+static int g_hdrSlot = -1, g_lutSlot = -1;
+static char g_cand[3][320];
+static int g_candN;
+
+static void noteCandidate(ID3D11ShaderResourceView **srv, int n, const D3D11_TEXTURE2D_DESC *rd) {
+	char d[320]; int k = snprintf(d, sizeof(d), "RT %d %ux%u;", (int)rd->Format, rd->Width, rd->Height);
+	for (int i = 0; i < n && k < (int)sizeof(d) - 40; ++i) {
+		if (!srv[i]) continue;
+		ID3D11Resource *r = NULL; ID3D11ShaderResourceView_GetResource(srv[i], &r);
+		D3D11_RESOURCE_DIMENSION dim = D3D11_RESOURCE_DIMENSION_UNKNOWN; if (r) ID3D11Resource_GetType(r, &dim);
+		D3D11_TEXTURE2D_DESC td;
+		if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D && texDesc(r, &td))
+			k += snprintf(d + k, sizeof(d) - k, " t%d=%d %ux%u ms%u;", i, (int)td.Format, td.Width, td.Height, td.SampleDesc.Count);
+		else k += snprintf(d + k, sizeof(d) - k, " t%d=dim%d;", i, (int)dim);
+		SAFE_RELEASE(r);
+	}
+	for (int i = 0; i < g_candN; ++i) if (!strcmp(g_cand[i], d)) return;
+	if (g_candN < 3) snprintf(g_cand[g_candN++], sizeof(g_cand[0]), "%s", d);
+}
+
+/* Tone mapping de DCS: Draw de pantalla completa cuyo PS lee una Texture3D (la LUT de color) y una imagen HDR
+   (RGBA16F, con o sin MSAA) del mismo tamano que el destino, que es LDR. Se buscan en t0-t7 (antes solo t0 y t4). */
 static void maybeTonemap(ID3D11DeviceContext *c) {
 	if (g_ranThisFrame || !g_cfg.enabled || g_broken) return;
-	ID3D11ShaderResourceView *lut = NULL;
-	ID3D11DeviceContext_PSGetShaderResources(c, 4, 1, &lut);
-	if (!lut) return;
-	ID3D11Resource *lr = NULL; ID3D11ShaderResourceView_GetResource(lut, &lr);
-	D3D11_RESOURCE_DIMENSION dim = D3D11_RESOURCE_DIMENSION_UNKNOWN;
-	if (lr) ID3D11Resource_GetType(lr, &dim);
-	SAFE_RELEASE(lr); SAFE_RELEASE(lut);
-	if (dim != D3D11_RESOURCE_DIMENSION_TEXTURE3D) return;
-
-	ID3D11ShaderResourceView *hdr = NULL;
-	ID3D11DeviceContext_PSGetShaderResources(c, 0, 1, &hdr);
 	ID3D11RenderTargetView *rt = NULL;
 	ID3D11DeviceContext_OMGetRenderTargets(c, 1, &rt, NULL);
-	int match = 0;
-	if (hdr && rt) {
-		D3D11_SHADER_RESOURCE_VIEW_DESC sv; ID3D11ShaderResourceView_GetDesc(hdr, &sv);
-		ID3D11Resource *hr_ = NULL, *rr = NULL;
-		ID3D11ShaderResourceView_GetResource(hdr, &hr_);
-		ID3D11RenderTargetView_GetResource(rt, &rr);
-		D3D11_TEXTURE2D_DESC hd, rd;
-		if (texDesc(hr_, &hd) && texDesc(rr, &rd) && isHdrFmt(hd.Format) && isLdrFmt(rd.Format) &&
-		    hd.Width == rd.Width && hd.Height == rd.Height &&
-		    (sv.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D || sv.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2DMS))
-			match = 1;
-		SAFE_RELEASE(hr_); SAFE_RELEASE(rr);
+	if (!rt) return;
+	D3D11_TEXTURE2D_DESC rd; ID3D11Resource *rr = NULL; ID3D11RenderTargetView_GetResource(rt, &rr);
+	int rtOk = texDesc(rr, &rd);
+	SAFE_RELEASE(rr); SAFE_RELEASE(rt);
+	if (!rtOk || rd.SampleDesc.Count > 1) return;
+	ID3D11ShaderResourceView *srv[8] = { 0 };
+	ID3D11DeviceContext_PSGetShaderResources(c, 0, 8, srv);
+	int lut = -1, hdr = -1;
+	for (int i = 0; i < 8; ++i) {
+		if (!srv[i]) continue;
+		ID3D11Resource *r = NULL; ID3D11ShaderResourceView_GetResource(srv[i], &r);
+		D3D11_RESOURCE_DIMENSION dim = D3D11_RESOURCE_DIMENSION_UNKNOWN; if (r) ID3D11Resource_GetType(r, &dim);
+		if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE3D) { if (lut < 0) lut = i; }
+		else if (hdr < 0) {
+			D3D11_TEXTURE2D_DESC hd; D3D11_SHADER_RESOURCE_VIEW_DESC sv; ID3D11ShaderResourceView_GetDesc(srv[i], &sv);
+			if (texDesc(r, &hd) && isHdrFmt(hd.Format) && hd.Width == rd.Width && hd.Height == rd.Height &&
+			    (sv.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D || sv.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2DMS))
+				hdr = i;
+		}
+		SAFE_RELEASE(r);
 	}
-	if (match) {
+	if (lut >= 0 && hdr >= 0 && isLdrFmt(rd.Format)) {
 		InterlockedIncrement(&g_toneSeen);
 		g_ranThisFrame = 1;
-		if (g_cfg.debug != 4) runLens(c, hdr);
+		if (g_hdrSlot != hdr || g_lutSlot != lut) { g_hdrSlot = hdr; g_lutSlot = lut; slog("tone mapping: HDR en t%d, LUT en t%d, destino formato %d", hdr, lut, (int)rd.Format); }
+		if (g_cfg.debug != 4) runLens(c, srv[hdr]);
+	} else if (g_scW && rd.Width == g_scW && rd.Height == g_scH) {
+		noteCandidate(srv, 8, &rd);
 	}
-	SAFE_RELEASE(rt); SAFE_RELEASE(hdr);
+	for (int i = 0; i < 8; ++i) SAFE_RELEASE(srv[i]);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1084,10 +1107,14 @@ static void onPresent(IDXGISwapChain *sc) {
 	if (now - g_lastStat >= 10000) {
 		LONG f = nf - g_lastFrames; if (f <= 0) f = 1;
 		double s = (double)(now - g_lastStat) / 1000.0;
+		LONG seen = InterlockedExchange(&g_toneSeen, 0);
 		slog("estado %.0fs: %.1f fps | tone mapping visto %ld, LensDOF aplicado %ld | sin profundidad %ld, sin datos de vista %ld, errores %ld | GPU %.3f ms/fotograma (%d medidas) | %s",
-		     s, f / s, (long)InterlockedExchange(&g_toneSeen, 0), (long)InterlockedExchange(&g_runs, 0),
+		     s, f / s, (long)seen, (long)InterlockedExchange(&g_runs, 0),
 		     (long)InterlockedExchange(&g_skipNoDepth, 0), (long)InterlockedExchange(&g_skipNoView, 0), (long)InterlockedExchange(&g_skipErr, 0),
 		     g_gpuMsN ? g_gpuMsSum / g_gpuMsN : 0.0, g_gpuMsN, g_cfg.enabled ? "encendido" : "apagado");
+		if (seen == 0 && g_cfg.enabled)
+			for (int i = 0; i < g_candN; ++i) slog("  sin tone mapping; dibujo de pantalla completa visto: %s", g_cand[i]);
+		g_candN = 0;
 		if (g_haveState) {
 			static const char *orig[4] = { "centro", "modelo", "externo", "fijo" };
 			int o = (int)(g_lastState[10] + 0.5f); if (o < 0 || o > 3) o = 0;
