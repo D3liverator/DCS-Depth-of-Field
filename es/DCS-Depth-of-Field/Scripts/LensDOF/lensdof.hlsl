@@ -13,6 +13,8 @@
 //   CS_Bokeh     media resolucion: desenfoque por recogida en dos capas (fondo y primer plano) con la forma del
 //                perfil de lente; el primer plano se extiende por encima de lo enfocado
 //   CS_Filter    media resolucion: 3x3 sobre las dos capas
+//   CS_SprPick   mosaicos de 8x8: la luz puntual mas destacada de cada uno (para salpicarla con su disco)
+//   VS_Spr/PS_Spr media resolucion: un disco por luz, con la forma y el reparto de luz del perfil (aro, color, remolino)
 //   CS_Bright    media resolucion: luces fuertes (para los destellos)
 //   CS_Streak    media resolucion: raya horizontal de las luces (dos pasadas)
 //   CS_GBlur     media resolucion: imagen difuminada (entorno de las luces), horizontal y vertical
@@ -94,13 +96,33 @@ cbuffer LensParams : register(b0)
 	float  eBreathFar;		// m: enfoque "lejos" (sin respiracion)
 	float  eStreakStep;		// separacion de las tomas de la raya en esta pasada (la pone la DLL: 1 y luego mas)
 	float  eBlurDir;		// CS_GBlur: 0 horizontal, 1 vertical (la pone la DLL)
-	float  ePad2, ePad3, ePad4, ePad5, ePad6;
+	float  lSwirl;			// remolino: discos estrechados en la direccion radial hacia los bordes
+	float  lRimWidth;		// ancho del borde brillante (fraccion del radio)
+	float  lCoreBack;		// centro del disco mas brillante (+) u oscuro (-), detras del enfoque
+	float  lCoreFront;		// lo mismo delante
+	float  ePad6;
 	// aviso en pantalla (la DLL; texto ASCII de hasta 64 caracteres, 4 por uint)
 	float  oAlpha;			// 0 = sin aviso
 	float  oLen;			// caracteres
 	float  oScale;			// px por pixel de la fuente (8x16)
 	float  oPad;
 	uint4  oText[4];
+};
+
+// ----- Destellos calculados por la DLL desde el esquema optico del perfil (fantasmas) y luces salpicadas ---------
+#define MAX_GHOSTS 16
+cbuffer FlareParams : register(b1)
+{
+	float  fGhosts;			// numero de fantasmas
+	float  fStreakTint;		// color de la raya: 0 azul, 1 calido
+	float  fVeil;			// velo (luz parasita)
+	float  fStar;			// estrella de difraccion
+	float  fStarLen;		// largo de sus puntas (fraccion del ancho)
+	float  fGhostSqueeze;	// anamorfico: fantasmas alargados en horizontal
+	float  fSprites;		// 1 = las luces puntuales se salpican con su disco (CS_SprPick + PS_Spr)
+	float  fPad;
+	float4 gA[MAX_GHOSTS];	// k (centro = k x posicion de la luz respecto al centro), radio, k del recorte, radio del recorte
+	float4 gB[MAX_GHOSTS];	// color e intensidad
 };
 
 // Estado que se conserva entre fotogramas (en la GPU):
@@ -138,6 +160,9 @@ Texture2D<float4> tFarP  : register(t8);	// lo de detras del enfoque
 Texture2D<float4> tNearP : register(t9);	// lo de delante del enfoque
 Texture2D<float4> tBackP : register(t10);	// todo lo que no esta delante (para reconstruir lo que tapa el primer plano)
 Texture2D<float>  tTile  : register(t11);	// mosaicos: radio del primer plano que llega a cada uno (px de media resolucion)
+Texture2D<float4> tSprA  : register(t12);	// mosaicos de 8x8: luz elegida (rgb energia, a = CoC con signo en px de media resolucion)
+Texture2D<float4> tSprB  : register(t13);	// mosaicos de 8x8: su posicion (x, y en px de media resolucion), z = 1 si hay luz
+Texture2D<float4> tSpr   : register(t14);	// media resolucion: las luces salpicadas (se suman a la imagen)
 SamplerState sLinear : register(s0);
 
 RWTexture2D<float4> uHalf  : register(u1);
@@ -151,6 +176,7 @@ RWTexture2D<float>  uTile  : register(u5);
 #define STENCIL_COMPOSITION_MODEL (1 << 3)
 
 float lumOf(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+float smooth01(float a, float b, float x) { float t = saturate((x - a) / (b - a)); return t * t * (3.0 - 2.0 * t); }
 
 // ----- Distancias y lente ------------------------------------------------------------------------------
 float distOf(float depth)
@@ -198,6 +224,17 @@ float cocAt(float d, float2 px, float S, float k, float maxR)
 	return cocOf(d, focusAt(S, px), k, maxR);
 }
 
+// Diafragma: radio relativo del poligono de lBlades lados (curvados segun lRound) en la direccion ed (unitaria)
+float irisR(float2 ed)
+{
+	if (lBlades < 3.0) return 1.0;
+	float seg = 6.2831853 / lBlades;
+	float th = atan2(ed.y, ed.x) - lRotation;
+	float m = th - seg * floor(th / seg) - seg * 0.5;
+	float poly = cos(seg * 0.5) / cos(m);
+	return lerp(poly, 1.0, lRound);
+}
+
 // Forma del bokeh: radio relativo (0..1] del disco de una luz en la direccion dir (vector unitario, del centro del
 // disco hacia afuera), para una luz en la posicion sp de la imagen. Todas las formas caben en el circulo unidad.
 float shapeR(float2 dir, float2 sp)
@@ -206,16 +243,18 @@ float shapeR(float2 dir, float2 sp)
 	float2 e = float2(dir.x * lSqueeze, dir.y);
 	float le = length(e);
 	float2 ed = e / le;
-	float r = 1.0;
-	// diafragma: poligono de lBlades lados con los lados curvados segun lRound
-	if (lBlades >= 3.0) {
-		float seg = 6.2831853 / lBlades;
-		float th = atan2(ed.y, ed.x) - lRotation;
-		float m = th - seg * floor(th / seg) - seg * 0.5;
-		float poly = cos(seg * 0.5) / cos(m);
-		r = lerp(poly, 1.0, lRound);
-	}
+	float r = irisR(ed);
 	r = r / max(le, 1.0);
+	float rho = length(sp);
+	// remolino (astigmatismo): hacia los bordes el disco se estrecha en la direccion radial y queda alargado en la
+	// tangencial; los discos giran alrededor del centro de la imagen
+	if (lSwirl > 0.0 && rho > 1.0e-4) {
+		float2 u = sp / rho;
+		float m = 1.0 - lSwirl * smooth01(0.08, 0.5, rho);
+		float dr = dot(dir, u) / m;
+		float dt = dir.x * u.y - dir.y * u.x;
+		r = min(r, 1.0 / sqrt(dr * dr + dt * dt));
+	}
 	// ojo de gato: interseccion con un segundo disco desplazado hacia el centro de la imagen
 	if (lCatEye > 0.0) {
 		float2 c2 = -sp * lCatEye;
@@ -225,6 +264,24 @@ float shapeR(float2 dir, float2 sp)
 		r = min(r, max(t, 0.0));
 	}
 	return r;
+}
+
+// Aberracion cromatica del bokeh: cuanto mayor (o menor) es el disco de cada color. lCA > 0: borde verde detras del
+// enfoque y magenta delante (lentes corregidas); lCA < 0: borde calido (rojo y amarillo) detras y azulado delante
+// (tripletes y lentes sencillas, como el Trioplan)
+float3 caScale(bool back)
+{
+	float3 v = (lCA >= 0.0) ? float3(-1.0, 1.0, -1.0) : float3(1.0, 0.25, -1.0);
+	return 1.0 + abs(lCA) * (back ? v : -v);
+}
+
+// Reparto de la luz dentro del disco (x = radio relativo, 0 centro, 1 borde): borde brillante de ancho wd (rim > 0;
+// rim < 0 = borde blando que se apaga) y centro mas brillante u oscuro (core). Lo que mas distingue a una lente.
+float discW(float x, float rim, float core, float wd)
+{
+	float e = smooth01(1.0 - wd, 1.0, x);
+	float w = (rim >= 0.0) ? 1.0 + rim * 2.0 * e : 1.0 + rim * smooth01(1.0 - max(wd, 0.5), 1.0, x);
+	return max(w + core * (1.0 - x * x), 0.02);
 }
 
 // ----- CS_Focus: punto de enfoque y rango (un grupo de 16x12 hilos) ---------------------------------------
@@ -402,7 +459,6 @@ void CS_Down(uint3 id : SV_DispatchThreadID)
 // no salen rayas ni grano, y sin ruido la imagen es estable de un fotograma a otro.
 #define TILE 16
 
-float smooth01(float a, float b, float x) { float t = saturate((x - a) / (b - a)); return t * t * (3.0 - 2.0 * t); }
 
 // realce de las luces fuertes (pesan mas en el bokeh)
 float highW(float3 c)
@@ -430,6 +486,118 @@ float2 mirrorHalf(float2 q)
 	return m - abs(m - q);
 }
 
+// luz puntual: cuanto destaca un punto sobre el anillo de 3 px que lo rodea y sobre la media de la imagen (0..1)
+float pointness(int2 p, float3 c, out float3 ringC)
+{
+	int2 lim = int2(pHalf) - 1;
+	ringC = 0;
+	[unroll] for (int k = 0; k < 8; ++k) {
+		float a = (float)k * 0.785398;
+		ringC += tHalf.Load(int3(clamp(p + int2(round(float2(cos(a), sin(a)) * 3.0)), int2(0, 0), lim), 0)).rgb;
+	}
+	ringC *= 0.125;
+	float ring = lumOf(ringC);
+	float l = lumOf(c);
+	return saturate((l / max(ring, 1.0e-4) - 3.0) / 6.0) * saturate(log2(1.0 + l / max(stateAt(2).w, 1.0e-4)) - 1.0);
+}
+
+// ----- CS_SprPick: en cada mosaico de 8x8, la luz puntual desenfocada que mas destaca -----------------------------
+#define SPT 8
+groupshared float gsS[SPT * SPT];
+groupshared uint gsSi[SPT * SPT];
+[numthreads(SPT, SPT, 1)]
+void CS_SprPick(uint3 gid : SV_GroupID, uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
+{
+	int2 p = int2(gid.xy) * SPT + int2(gt.xy);
+	float sc = 0.0;
+	if (all(p < int2(pHalf))) {
+		float4 c = tHalf.Load(int3(p, 0));
+		float3 rc;
+		if (abs(c.a) * 0.5 >= 2.0) sc = pointness(p, c.rgb, rc) * lumOf(c.rgb);
+	}
+	gsS[gi] = sc; gsSi[gi] = gi;
+	GroupMemoryBarrierWithGroupSync();
+	[unroll] for (uint k = SPT * SPT / 2; k > 0; k >>= 1) {
+		if (gi < k && gsS[gi + k] > gsS[gi]) { gsS[gi] = gsS[gi + k]; gsSi[gi] = gsSi[gi + k]; }
+		GroupMemoryBarrierWithGroupSync();
+	}
+	if (gi != 0) return;
+	float4 A = 0, B = 0;
+	if (gsS[0] > 0.0) {
+		int2 q = int2(gid.xy) * SPT + int2(gsSi[0] % SPT, gsSi[0] / SPT);
+		float4 c = tHalf.Load(int3(q, 0));
+		float3 rc;
+		float g = pointness(q, c.rgb, rc);
+		if (g > 0.04) {
+			// la energia de ese punto por encima de su entorno, reforzada con bokeh_lights
+			// (la luz puede ocupar varios px: se suma lo que destaca en 3x3)
+			float3 e = 0;
+			int2 lim = int2(pHalf) - 1;
+			[unroll] for (int dy = -1; dy <= 1; ++dy)
+				[unroll] for (int dx = -1; dx <= 1; ++dx) {
+					float4 n = tHalf.Load(int3(clamp(q + int2(dx, dy), int2(0, 0), lim), 0));
+					if (abs(n.a - c.a) < 0.5 * abs(c.a)) e += max(n.rgb - rc, 0.0);
+				}
+			A = float4(e * (1.0 + lLights * 3.0 * g), c.a * 0.5);
+			B = float4(q, 1.0, g);
+		}
+	}
+	uBokeh[gid.xy] = A;
+	uNear[gid.xy] = B;
+}
+
+// ----- VS_Spr / PS_Spr: un disco por luz (instancias: una por mosaico), a media resolucion y sumando ---------------
+struct SprOut {
+	float4 pos : SV_Position;
+	nointerpolation float4 cr : TEXCOORD0;		// centro (px de media resolucion), radio, CoC con signo
+	nointerpolation float3 e  : TEXCOORD1;		// energia
+};
+
+SprOut VS_Spr(uint vid : SV_VertexID, uint iid : SV_InstanceID)
+{
+	SprOut o;
+	int tw = (int(pHalf.x) + SPT - 1) / SPT;
+	int2 t = int2(iid % tw, iid / tw);
+	float4 A = tSprA.Load(int3(t, 0));
+	float4 B = tSprB.Load(int3(t, 0));
+	float R = min(abs(A.a), maxRadiusPx() * 0.5);
+	o.cr = float4(B.xy + 0.5, R, A.a);
+	o.e = A.rgb;
+	float2 c = float2((vid & 1) ? 1.0 : -1.0, (vid & 2) ? 1.0 : -1.0);
+	float2 px = B.xy + 0.5 + c * (R * (1.0 + abs(lCA)) + 2.0);
+	o.pos = float4(px / pHalf * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+	if (B.z < 0.5 || R < 1.0) o.pos = float4(-4.0, -4.0, 0.0, 1.0);	// sin luz en este mosaico: fuera de la imagen
+	return o;
+}
+
+float4 PS_Spr(SprOut i) : SV_Target0
+{
+	float2 dv = i.pos.xy - i.cr.xy;
+	float r = length(dv);
+	float R = i.cr.z;
+	float2 dir = (r > 1.0e-4) ? dv / r : float2(1.0, 0.0);
+	float2 sp = screenPos(i.cr.xy * 2.0);
+	float Rs = R * shapeR(dir, sp);
+	bool back = i.cr.w > 0.0;
+	// aberracion cromatica: detras el borde verde es mayor; delante, el rojo y el azul
+	float3 Rc = Rs * caScale(back);
+	float3 cov = saturate(Rc - r + 1.0);
+	if (cov.r + cov.g + cov.b <= 0.0) discard;
+	float rim = back ? lRimBack : lRimFront, core = back ? lCoreBack : lCoreFront;
+	float wd = max(lRimWidth, 1.5 / max(R, 1.0));			// el aro, de 1,5 px como poco
+	float3 x = saturate(r / max(Rc, 1.0e-3));
+	float3 w = cov * float3(discW(x.r, rim, core, wd), discW(x.g, rim, core, wd), discW(x.b, rim, core, wd));
+	// la energia se reparte en el disco (su area por la media del reparto)
+	float mw = 1.0 + max(rim, 0.0) * 2.0 * lRimWidth * (1.0 - 0.5 * lRimWidth) + 0.5 * core;
+	float3 v = i.e * w / (3.14159265 * R * R * max(mw, 0.1));
+	// lo que esta delante de la luz la tapa: una luz del fondo no se ve sobre lo enfocado ni sobre el primer plano
+	if (back) {
+		float cd = tHalf.Load(int3(i.pos.xy, 0)).a * 0.5;
+		v *= smooth01(0.25 * i.cr.w, 0.6 * i.cr.w, cd);
+	}
+	return float4(v, 1.0);
+}
+
 // ----- CS_Pre: las tres capas premultiplicadas (nivel 0 de las piramides; la DLL hace luego GenerateMips) ----------
 [numthreads(8, 8, 1)]
 void CS_Pre(uint3 id : SV_DispatchThreadID)
@@ -440,16 +608,20 @@ void CS_Pre(uint3 id : SV_DispatchThreadID)
 	if (lLights > 1.0e-3 && abs(s) >= 0.5) {
 		// mas bokeh en las luces: un punto mucho mas claro que lo que lo rodea (reflejo del sol en el metal, luces de
 		// navegacion) se refuerza en lo desenfocado, para que de un disco como en una foto
-		float ring = 0.0;
-		int2 lim = int2(pHalf) - 1;
-		[unroll] for (int k = 0; k < 8; ++k) {
-			float a = (float)k * 0.785398;
-			ring += lumOf(tHalf.Load(int3(clamp(int2(id.xy) + int2(round(float2(cos(a), sin(a)) * 3.0)), int2(0, 0), lim), 0)).rgb);
+		float3 ringC;
+		float g = pointness(int2(id.xy), c.rgb, ringC);
+		bool picked = false;
+		if (fSprites > 0.5) {
+			// esta luz (ella o su vecina de al lado) se salpica aparte con su disco (PS_Spr): aqui se quita
+			int2 lim = int2(pHalf) - 1;
+			[unroll] for (int k = 0; k < 4; ++k) {
+				int2 q = clamp(int2(id.xy) + int2((k & 1) ? 1 : -1, (k & 2) ? 1 : -1), int2(0, 0), lim);
+				float4 pk = tSprB.Load(int3(q / SPT, 0));
+				if (pk.z > 0.5 && all(abs(int2(pk.xy) - int2(id.xy)) <= 1)) picked = true;
+			}
 		}
-		ring *= 0.125;
-		float l = lumOf(c.rgb);
-		float g = saturate((l / max(ring, 1.0e-4) - 3.0) / 6.0) * saturate(log2(1.0 + l / max(stateAt(2).w, 1.0e-4)) - 1.0);
-		c.rgb *= 1.0 + lLights * 3.0 * g;
+		if (picked) c.rgb = min(c.rgb, ringC);
+		else c.rgb *= 1.0 + lLights * 3.0 * g;
 	}
 	float h = highW(c.rgb);
 	float wf = smooth01(0.25, 1.0, s) * h;
@@ -520,6 +692,9 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 		float4 F0 = tFarP.Load(int3(id.xy, 0));
 		// el centro representa 1 px y cada muestra pi*c0^2/n px (si no, la luz queda como un punto en el centro del disco)
 		float w0 = (float)nf / (3.14159265 * c0 * c0 * max(c0 * c0, 0.25));
+		// la recogida no puede dibujar un aro mas fino que la separacion entre muestras: se ensancha con la misma energia
+		float wdg = max(lRimWidth, 1.7724539 / sqrt((float)nf));
+		float wsc = (lRimBack > 0.0) ? lRimWidth / wdg : 1.0;
 		float3 accC = F0.rgb * w0;
 		float3 accW = F0.a * w0;
 		[loop] for (int i = 0; i < nf; ++i) {
@@ -532,9 +707,9 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 			float ce = min(max(cqs, 0.0), c0);			// lo de detras no se desenfoca por encima
 			float4 F = tFarP.SampleLevel(sLinear, (fq + 0.5) * inv, Lf);
 			float R = ce * shapeR(-dir, sp);			// forma del disco de la luz q vista desde aqui
-			float rimw = 1.0 + lRimBack * smooth01(0.6, 1.0, r / max(R, 1.0e-3)) * 2.0;
+			float rimw = discW(saturate(r / max(R, 1.0e-3)), lRimBack * wsc, lCoreBack, wdg);
 			// aberracion cromatica: detras, el borde verde es mayor
-			float3 g = saturate(R * (1.0 + lCA * float3(-1.0, 1.0, -1.0)) - r + 1.0) * (rimw / max(ce * ce, 0.25));
+			float3 g = saturate(R * caScale(true) - r + 1.0) * (rimw / max(ce * ce, 0.25));
 			accC += F.rgb * g;
 			accW += F.a * g;
 		}
@@ -552,6 +727,8 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 		int nn = samplesFor(rn);
 		float Ln = lodFor(rn, nn);
 		float3 nC = 0, nW = 0, nG = 0;
+		float wdn = max(lRimWidth, 1.7724539 / sqrt((float)nn));
+		float wsn = (lRimFront > 0.0) ? lRimWidth / wdn : 1.0;
 		float nA = 0.0;
 		[loop] for (int i = 0; i < nn; ++i) {
 			float fk = (float)i + 0.5;
@@ -564,9 +741,9 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 			float cq = -cqs;
 			float4 N = tNearP.SampleLevel(sLinear, (fq + 0.5) * inv, Ln);
 			float R = cq * shapeR(-dir, sp);
-			float rimw = 1.0 + lRimFront * smooth01(0.6, 1.0, r / max(R, 1.0e-3)) * 2.0;
+			float rimw = discW(saturate(r / max(R, 1.0e-3)), lRimFront * wsn, lCoreFront, wdn);
 			// aberracion cromatica: delante, el borde rojo y azul son mayores
-			float3 cov = saturate(R * (1.0 + lCA * float3(1.0, -1.0, 1.0)) - r + 1.0);
+			float3 cov = saturate(R * caScale(false) - r + 1.0);
 			float3 g = cov * (rimw / max(cq * cq, 0.25));
 			nC += N.rgb * g;
 			nW += N.a * g;
@@ -800,35 +977,53 @@ float breathScale(float S)
 	return 1.0 + eBreath * g;
 }
 
-// fantasmas: reflejos internos de la luz dominante, en la linea que la une con el centro de la imagen. Cada uno es
-// un disco con la forma del diafragma del perfil (laminas, redondez, anamorfico), borde suave algo mas brillante y
-// un poco de color en el borde. Su brillo sigue a la energia de la luz que se ve (si se tapa el sol, se apagan).
-float3 ghostsAt(float2 uv)
+// Destellos de la luz dominante (el sol): fantasmas, estrella de difraccion y velo.
+// Fantasmas: cada uno es la imagen del diafragma (con su forma) que deja un par de reflexiones dentro de la lente. La
+// DLL los calcula desde el esquema optico del perfil: centro = k x posicion de la luz, radio, color (tratamiento
+// antirreflejos) y el recorte por la pupila de entrada, que los "muerde" cuando la luz esta lejos del centro.
+float3 flareAt(float2 uv)
 {
 	float4 s3 = stateAt(3);
 	if (s3.w < 0.5 || s3.z < 1.0e-3) return 0;
 	float3 src = stateAt(4).rgb;
 	float aspect = pSize.x / pSize.y;
-	// x = posicion (1 = la luz, 0 = el centro, negativo = al otro lado), y = radio (fraccion del ancho), z = brillo,
-	// w = tinte (0 calido, 1 frio)
-	static const float4 G[5] = { float4(-0.45, 0.022, 0.55, 0.2), float4(-0.95, 0.045, 0.35, 0.9), float4(0.35, 0.014, 0.50, 0.5),
-	                             float4(-1.55, 0.075, 0.22, 0.7), float4(-0.20, 0.010, 0.45, 0.0) };
+	float2 L = s3.xy - 0.5;								// la luz respecto al centro (uv)
 	float3 acc = 0;
-	[unroll] for (int k = 0; k < 5; ++k) {
-		float2 cg = 0.5 + (s3.xy - 0.5) * G[k].x;
-		float2 dv = (uv - cg) * float2(1.0, 1.0 / aspect);		// en fracciones del ancho
+	int n = (int)min(fGhosts, (float)MAX_GHOSTS);
+	[loop] for (int k = 0; k < n; ++k) {
+		float4 g = gA[k];
+		float2 dv = (uv - (0.5 + L * g.x)) * float2(1.0 / fGhostSqueeze, 1.0 / aspect);	// en fracciones del ancho
 		float r = length(dv);
-		float R = G[k].y;
-		if (r > R * 1.3) continue;
+		float R = g.y;
+		if (r > R * 1.6 + 0.002) continue;
+		float2 dc = (uv - (0.5 + L * g.z)) * float2(1.0 / fGhostSqueeze, 1.0 / aspect);
+		float big = saturate((R - 0.08) / 0.3);			// los fantasmas grandes son manchas blandas, sin borde
+		float cs = 0.03 + 0.4 * big;
+		float clip = 1.0 - smoothstep(g.w * (1.0 - cs), g.w * (1.0 + cs) + 0.001, length(dc));
+		if (clip <= 0.0) continue;
 		float2 dir = (r > 1.0e-6) ? dv / r : float2(1.0, 0.0);
-		float Rs = R * shapeR(dir, float2(0.0, 0.0));
-		float soft = 0.18 * Rs;
-		float3 Rc = Rs * float3(1.03, 1.0, 0.97);			// borde con un poco de color
+		float Rs = R * irisR(dir);
+		float soft = (0.04 + 0.5 * big) * Rs + 0.0007;
+		float3 Rc = Rs * float3(1.015, 1.0, 0.985);			// borde con un poco de color
 		float3 v = 1.0 - smoothstep(Rc - soft, Rc + soft, r);
-		v *= 0.55 + 0.45 * smoothstep(0.45 * Rs, Rs, r);	// borde algo mas brillante que el centro
-		float3 tint = lerp(float3(1.0, 0.86, 0.66), float3(0.70, 0.86, 1.0), G[k].w);
-		acc += v * tint * G[k].z;
+		v *= 0.8 + 0.2 * smoothstep(0.6 * Rs, Rs, r);		// borde algo mas brillante que el centro
+		acc += v * gB[k].rgb * clip;
 	}
+	acc *= eGhosts;
+	float2 ds = (uv - s3.xy) * float2(1.0, 1.0 / aspect);
+	float rs = length(ds);
+	// estrella de difraccion: una punta perpendicular a cada lado recto del diafragma (y su opuesta)
+	if (fStar > 1.0e-4 && lBlades >= 3.0) {
+		float seg = 6.2831853 / lBlades;
+		float th = atan2(ds.y, ds.x) - lRotation - seg * 0.5;
+		float hs = 0.5 * seg * ((frac(lBlades * 0.5) > 0.25) ? 0.5 : 1.0);	// laminas impares: el doble de puntas
+		float d = th - 2.0 * hs * round(th / (2.0 * hs));
+		float perp = rs * abs(sin(d));
+		float spike = exp(-perp * perp / (0.0012 * 0.0012 + 0.0004 * rs)) / (1.0 + pow(rs / fStarLen, 2.0)) * exp(-rs / (8.0 * fStarLen));
+		acc += spike * fStar * 0.6;
+	}
+	// velo: resplandor ancho alrededor de la luz y un poco de luz parasita en toda la imagen
+	if (fVeil > 1.0e-4) acc += fVeil * (0.5 / (1.0 + pow(rs / 0.10, 2.0)) + 0.035);
 	return acc * src * s3.z * max(stateAt(2).w, 1.0e-3) * 3.0;
 }
 
@@ -939,13 +1134,16 @@ float4 PS_Composite(VSOut i) : SV_Target0
 	float3 sharp = tColor.Load(int3(p, 0)).rgb;
 	float obox;
 	float otext = osdAt(i.pos.xy, obox);
-	bool whole = abs(eBreath) > 1.0e-5 || eCALat > 1.0e-6 || eVignette > 1.0e-4 || eStreak > 1.0e-4 || eGhosts > 1.0e-4;
+	bool whole = abs(eBreath) > 1.0e-5 || eCALat > 1.0e-6 || eVignette > 1.0e-4 || eStreak > 1.0e-4 || eGhosts > 1.0e-4
+	          || fVeil > 1.0e-4 || fStar > 1.0e-4;
+	float3 spr = (fSprites > 0.5) ? tSpr.SampleLevel(sLinear, i.uv, 0).rgb : float3(0, 0, 0);
 	float3 o;
 	if (!whole) {
 		// solo profundidad de campo: lo enfocado no se escribe (conserva intactas las muestras MSAA de DCS)
 		float t;
 		o = dofAt(i.uv, st, maxR, t);
-		if (!(t > 0.002) && !(lGlow > 0.001 && st.w > 0.5) && obox < 0.5) discard;
+		if (!(t > 0.002) && !(lGlow > 0.001 && st.w > 0.5) && obox < 0.5 && !(spr.r + spr.g + spr.b > 0.0)) discard;
+		o += spr;
 	} else {
 		// efectos sobre toda la imagen: se escribe todo
 		float2 c = float2(0.5, 0.5);
@@ -960,8 +1158,9 @@ float4 PS_Composite(VSOut i) : SV_Target0
 		} else {
 			o = dofAt(uv, st, maxR, t);
 		}
-		if (eStreak > 1.0e-4) o += tFlare.SampleLevel(sLinear, uv, 0).rgb * eStreak * float3(0.45, 0.65, 1.0) * 3.0;
-		if (eGhosts > 1.0e-4) o += ghostsAt(uv) * eGhosts;
+		if (fSprites > 0.5) o += tSpr.SampleLevel(sLinear, uv, 0).rgb;
+		if (eStreak > 1.0e-4) o += tFlare.SampleLevel(sLinear, uv, 0).rgb * eStreak * lerp(float3(0.45, 0.65, 1.0), float3(1.0, 0.82, 0.58), fStreakTint) * 3.0;
+		if (eGhosts > 1.0e-4 || fVeil > 1.0e-4 || fStar > 1.0e-4) o += flareAt(uv);
 		// vineteo: caida natural (cos^4) que se nota mas cerca de las esquinas
 		if (eVignette > 1.0e-4) o *= lerp(1.0, pow(saturate(1.0 - 0.55 * r2), 2.0), saturate(eVignette));
 	}

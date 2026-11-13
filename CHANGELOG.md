@@ -3,6 +3,42 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.8.0
+
+- **Bokeh con el carácter de cada lente**, ajustado con las fotos de referencia:
+  - **luces puntuales con su disco:** cada reflejo o luz pequeña desenfocada se dibuja con el disco de la lente (hasta
+    ahora se repartían con el resto de la imagen y salían borrosas). Es lo que da las «burbujas» del Trioplan;
+  - **aro fino** en el borde (`rim_width`), centro más claro o más oscuro (`core_back`, `core_front`) y borde blando
+    (valores negativos de `rim_…`);
+  - **remolino** de verdad (`swirl`): hacia los bordes los discos son óvalos que giran alrededor del centro;
+  - color del borde también **cálido** (`ca` negativo), como en los tripletes.
+- **Destellos calculados desde la óptica de la lente:** los fantasmas salen del esquema óptico (`optics`: doble Gauss,
+  triplete de Cooke o doble Gauss con adaptador anamórfico) y del tratamiento antirreflejos (`coating`): cada par de
+  superficies da uno, con su sitio, tamaño y color. Además: **velo** (`veil`), **estrella de difracción** al cerrar el
+  diafragma (`star`), raya anamórfica **cálida** (`streak_tint`) y dos fantasmas a mano por perfil (`ghost_a_…`,
+  `ghost_b_…`), con los que el Anamorfico lleva su «cometa».
+- **Perfiles:** Moderno, Helios 44-2, **Biotar 75** (nuevo), Trioplan 100 y Anamorfico, rehechos. Jupiter-9 y
+  Hexagonal se quitan de momento.
+- Ajuste nuevo `bokeh_sprites` (1): 0 apaga las luces con su disco, por si baja el rendimiento.
+- Configurador: claves nuevas de los perfiles y vista previa con los mismos fantasmas, velo y estrella.
+
+Aproximaciones que conviene saber: los esquemas ópticos son los de su familia (un doble Gauss y un triplete de libro),
+no la receta exacta de cada objetivo; el cálculo es paraxial, así que los fantasmas son discos limpios; la estrella es
+una fórmula, no la difracción real del diafragma; solo da destellos el sol (o la luz dominante), no cada luz.
+
+Instalar: activa la nueva versión en OvGME. **Sustituye `LensDOF_perfiles.cfg`** (los perfiles antiguos funcionan,
+pero sin lo nuevo) y `LensDOF.cfg` (clave nueva `bokeh_sprites`). Si en `LensDOF.cfg` tenías `profile = Jupiter-9` o
+`Hexagonal`, elige otro. Camera6DOF no cambia.
+
+Qué probar:
+- **Rendimiento:** mira `GPU … ms` en `LensDOF.log` (con `debug = 1`) y compáralo con la v0.7.0. Si sube mucho en
+  escenas con muchas luces, prueba `bokeh_sprites = 0` y dime la diferencia.
+- Trioplan 100 con reflejos del sol o luces detrás del avión: burbujas con el aro fino y cálido.
+- Helios 44-2 y Biotar 75 con zoom y fondo con luces o arboleda: remolino hacia los bordes (más en el Biotar).
+- El sol dentro de la imagen con cada perfil: fantasmas, velo y, en el Anamorfico, la raya cálida y el cometa al otro
+  lado del centro. Cierra el diafragma (Ctrl+Mayús+F8) con el Moderno o el Helios: debe salir la estrella.
+- Que lo enfocado siga nítido y que no haya parpadeos en las luces al mover la cámara.
+
 ## v0.7.0
 
 - **Cambio de foco de cine, diafragma y lente desde Touch Portal** (con Camera6DOF v0.24.0): se elige y después se

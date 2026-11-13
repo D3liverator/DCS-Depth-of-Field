@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.7.0"
+#define LENSDOF_VERSION "0.8.0"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -71,6 +71,7 @@ typedef struct {
 	float transition;			/* s: transicion por defecto (la usa Camera6DOF al tomar foco, apertura o perfil) */
 	float bokeh_lights;			/* realce de las luces pequenas en lo desenfocado */
 	float focus_hold, focus_switch;	/* autofoco estable: s que se mantiene un modelo perdido / que otro tiene que ganar */
+	int bokeh_sprites;			/* 1 = las luces puntuales desenfocadas se salpican con su disco (aro, color, remolino) */
 } Config;
 static Config g_cfg;
 static char g_profWant[64] = "Moderno";
@@ -103,6 +104,19 @@ typedef struct {
 	float streak, streak_len;	/* raya horizontal de las luces (anamorfico) y su largo (fraccion del ancho) */
 	float ghosts;		/* fantasmas de las luces fuertes */
 	float breathing;	/* respiracion de foco: % de aumento enfocando cerca frente a lejos (negativo = se aleja) */
+	/* v0.8 */
+	float swirl;		/* remolino: los discos se estrechan en la direccion radial hacia los bordes (astigmatismo) */
+	float rim_width;	/* ancho del borde brillante, fraccion del radio (0.4 ancho y suave; 0.05 aro fino) */
+	float core_back, core_front;	/* centro del disco mas brillante (+) o mas oscuro (-), detras / delante */
+	float optics;		/* esquema optico para los fantasmas: 0 ninguno, 1 doble Gauss, 2 triplete, 3 doble Gauss + anamorfico */
+	float coating;		/* tratamiento antirreflejos: 0 sin tratar, 1 una capa, 2 multicapa */
+	float focal;		/* distancia focal de la lente (mm): escala del esquema */
+	float veil;			/* velo: luz parasita que levanta los negros con una luz fuerte en la imagen */
+	float star;			/* estrella de difraccion alrededor de la luz (puntas segun las laminas, crece al cerrar) */
+	float streak_tint;	/* color de la raya: 0 azul, 1 calido */
+	/* dos fantasmas puestos a mano (los que el esquema no da): sitio (x la posicion de la luz respecto al centro; -1 = al
+	   otro lado), radio (fraccion del ancho), intensidad y color (0 crema, 0,5 blanco, 1 violeta) */
+	float ghost_a_pos, ghost_a_size, ghost_a_gain, ghost_a_tint, ghost_b_pos, ghost_b_size, ghost_b_gain, ghost_b_tint;
 } Profile;
 #define MAX_PROFILES 32
 static Profile g_prof[MAX_PROFILES];
@@ -112,6 +126,7 @@ static void profDefaults(Profile *p, const char *name) {
 	memset(p, 0, sizeof(*p));
 	snprintf(p->name, sizeof(p->name), "%s", name);
 	p->fopen = 1.4f; p->blades = 9; p->roundness = 1; p->open_round = 1; p->squeeze = 1; p->streak_len = 0.3f;
+	p->rim_width = 0.4f; p->coating = 2; p->focal = 50;
 }
 
 static void cfgDefaults(Config *c) {
@@ -119,7 +134,7 @@ static void cfgDefaults(Config *c) {
 	c->vignette = 1; c->ca_lateral = 1; c->flare = 1; c->flare_threshold = 16; c->breathing = 1; c->breath_near = 20; c->breath_far = 3000;
 	c->fnumber = 0.0f; c->sensor_mm = 36.0f; c->strength = 1.0f; c->max_radius = 5.0f;
 	c->focus_manual = 0.0f; c->focus_smooth = 0.3f; c->focus_max = 20000.0f; c->focus_spread = 0.01f;
-	c->osd = 1; c->transition = 2.0f; c->bokeh_lights = 1.0f; c->focus_hold = 0.6f; c->focus_switch = 0.4f;
+	c->osd = 1; c->transition = 2.0f; c->bokeh_lights = 1.0f; c->focus_hold = 0.6f; c->focus_switch = 0.4f; c->bokeh_sprites = 1;
 }
 
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
@@ -179,6 +194,7 @@ static void cfgLoad(void) {
 		else if (!strcmp(key, "bokeh_lights")) c.bokeh_lights = v;
 		else if (!strcmp(key, "focus_hold")) c.focus_hold = v;
 		else if (!strcmp(key, "focus_switch")) c.focus_switch = v;
+		else if (!strcmp(key, "bokeh_sprites")) c.bokeh_sprites = v != 0;
 		else slog("ajustes: clave desconocida '%s'", key);
 	}
 	fclose(f);
@@ -258,6 +274,24 @@ static void profLoad(void) {
 			else if (!strcmp(key, "streak_len")) cur->streak_len = v;
 			else if (!strcmp(key, "ghosts")) cur->ghosts = v;
 			else if (!strcmp(key, "breathing")) cur->breathing = v;
+			else if (!strcmp(key, "swirl")) cur->swirl = v;
+			else if (!strcmp(key, "rim_width")) cur->rim_width = v;
+			else if (!strcmp(key, "core_back")) cur->core_back = v;
+			else if (!strcmp(key, "core_front")) cur->core_front = v;
+			else if (!strcmp(key, "optics")) cur->optics = v;
+			else if (!strcmp(key, "coating")) cur->coating = v;
+			else if (!strcmp(key, "focal")) cur->focal = v;
+			else if (!strcmp(key, "veil")) cur->veil = v;
+			else if (!strcmp(key, "star")) cur->star = v;
+			else if (!strcmp(key, "streak_tint")) cur->streak_tint = v;
+			else if (!strcmp(key, "ghost_a_pos")) cur->ghost_a_pos = v;
+			else if (!strcmp(key, "ghost_a_size")) cur->ghost_a_size = v;
+			else if (!strcmp(key, "ghost_a_gain")) cur->ghost_a_gain = v;
+			else if (!strcmp(key, "ghost_a_tint")) cur->ghost_a_tint = v;
+			else if (!strcmp(key, "ghost_b_pos")) cur->ghost_b_pos = v;
+			else if (!strcmp(key, "ghost_b_size")) cur->ghost_b_size = v;
+			else if (!strcmp(key, "ghost_b_gain")) cur->ghost_b_gain = v;
+			else if (!strcmp(key, "ghost_b_tint")) cur->ghost_b_tint = v;
 			else slog("perfiles: clave desconocida '%s' en [%s]", key, cur->name);
 		}
 		fclose(f);
@@ -355,6 +389,11 @@ static void profParamsOf(const Profile *p, float *Q) {
 	Q[9] = p->highlight;
 	Q[10] = p->glow * clampf(1.0f - st / 1.5f, 0.0f, 1.0f);
 	Q[11] = 0.0f;
+	/* v0.8 (van en P[43..46]) */
+	Q[12] = clampf(p->swirl, 0.0f, 0.9f) * clampf(1.0f - st / 2.5f, 0.0f, 1.0f);
+	Q[13] = clampf(p->rim_width, 0.02f, 1.0f);
+	Q[14] = p->core_back * rimK;
+	Q[15] = p->core_front * rimK;
 }
 
 /* durante la mezcla: todo pasa poco a poco de una lente a la otra; las laminas cambian a mitad de camino, cuando el
@@ -363,8 +402,8 @@ static void profParams(float *Q) {
 	profParamsOf(&g_prof[g_curProf], Q);
 	float t = blendT();
 	if (t >= 1.0f) return;
-	float A[12]; profParamsOf(&g_prof[g_profFrom], A);
-	for (int i = 1; i < 12; ++i) Q[i] = A[i] + (Q[i] - A[i]) * t;
+	float A[16]; profParamsOf(&g_prof[g_profFrom], A);
+	for (int i = 1; i < 16; ++i) Q[i] = A[i] + (Q[i] - A[i]) * t;
 	if (t < 0.5f) { Q[0] = A[0]; }
 	Q[1] = t < 0.5f ? A[1] : g_prof[g_curProf].rotation * 0.01745329f;
 	float bump = sinf(3.14159265f * t);
@@ -403,6 +442,172 @@ static void fxParams(float *Q) {
 	if (t >= 1.0f) return;
 	float A[16]; fxParamsOf(&g_prof[g_profFrom], A);
 	for (int i = 0; i < 9; ++i) Q[i] = A[i] + (Q[i] - A[i]) * t;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Fantasmas desde el esquema optico (matrices de transferencia de rayos, 2x2)  */
+/* Cada fantasma = dos reflexiones en un par de superficies (Lee y Eisemann     */
+/* 2013). Un rayo es (altura, angulo); la matriz del camino da donde cae en el  */
+/* sensor y por donde pasa el diafragma: el fantasma es la imagen del diafragma */
+/* (con su forma), recortada por la pupila de entrada.                          */
+/* ------------------------------------------------------------------------- */
+typedef struct { double R, d, n, ap; } Surf;	/* radio (0 = plano), espesor detras, indice detras (0 = diafragma), semidiametro */
+/* doble Gauss 50 mm f/2 (familia Biotar / Planar: Helios 44, Biotar 75) */
+static const Surf OPT_DG[] = { {29.475,3.76,1.67,25.2}, {84.83,0.12,1,25.2}, {19.275,4.025,1.67,23}, {40.77,3.275,1.699,23}, {12.75,5.705,1,18},
+	{0,4.5,0,17.1}, {-14.495,1.18,1.603,17}, {40.77,6.065,1.658,20}, {-20.385,0.19,1,20}, {437.065,3.22,1.717,20}, {-39.73,0,1,20} };
+/* triplete de Cooke 100 mm (Trioplan) */
+static const Surf OPT_TR[] = { {40.1,6.0,1.617,17}, {-537.0,10.0,1,17}, {0,0.0,0,12}, {-47.0,1.0,1.6205,12}, {40.0,10.8,1,12}, {234.5,6.0,1.617,15}, {-37.9,0,1,15} };
+/* doble Gauss con un adaptador anamorfico delante (dos vidrios casi planos: dan los fantasmas "de filtro") */
+static const Surf OPT_AN[] = { {0,4.0,1.52,30}, {900.0,6.0,1,30}, {-700.0,3.0,1.52,28}, {0,5.0,1,28},
+	{29.475,3.76,1.67,25.2}, {84.83,0.12,1,25.2}, {19.275,4.025,1.67,23}, {40.77,3.275,1.699,23}, {12.75,5.705,1,18},
+	{0,4.5,0,17.1}, {-14.495,1.18,1.603,17}, {40.77,6.065,1.658,20}, {-20.385,0.19,1,20}, {437.065,3.22,1.717,20}, {-39.73,0,1,20} };
+#define MAX_SURF 20
+#define MAX_GHOSTS 16
+typedef struct { float k, radius, clipK, clipR, col[3], strength; } Ghost;
+typedef struct { double a, b, c, d; } M2;
+static M2 m2mul(M2 x, M2 y) { M2 r = { x.a*y.a + x.b*y.c, x.a*y.b + x.b*y.d, x.c*y.a + x.d*y.c, x.c*y.b + x.d*y.d }; return r; }	/* x despues de y */
+static M2 mT(double d) { M2 r = { 1, d, 0, 1 }; return r; }
+static M2 mR(double n1, double n2, double R) { M2 r = { 1, 0, R == 0 ? 0 : (n1 - n2) / (n2 * R), n1 / n2 }; return r; }
+static M2 mL(double R) { M2 r = { 1, 0, R == 0 ? 0 : 2.0 / R, 1 }; return r; }
+
+/* reflectancia de una superficie entre los medios n0 y n1 para la longitud de onda lam (nm) */
+static double reflectance(double n0, double n1, int coating, double lam, int k) {
+	double r = (n0 - n1) / (n0 + n1), R0 = r * r;
+	if (n0 > 1.01 && n1 > 1.01) return R0;				/* pegadas (vidrio con vidrio): sin tratamiento */
+	if (coating <= 0) return R0;
+	double ns = n0 > n1 ? n0 : n1;
+	if (coating == 1) {
+		/* una capa de MgF2 de un cuarto de onda; cada superficie afinada a un color algo distinto (tintes ambar / purpura) */
+		double nc = 1.38, l0 = 470.0 + 45.0 * (double)(k % 4);
+		double r1 = (1.0 - nc) / (1.0 + nc), r2 = (nc - ns) / (nc + ns), c2 = cos(3.14159265358979 * l0 / lam);
+		return (r1 * r1 + r2 * r2 + 2 * r1 * r2 * c2) / (1 + r1 * r1 * r2 * r2 + 2 * r1 * r2 * c2);
+	}
+	/* multicapa: muy baja en el centro del espectro, sube hacia el rojo y el azul (reflejos verdes o magenta) */
+	double x = (lam - (520.0 + 20.0 * (double)(k % 3))) / 150.0;
+	return 0.0015 + 0.006 * x * x;
+}
+
+/* calcula los fantasmas de un perfil al numero f dado (ordenados por brillo); devuelve cuantos */
+/* fantasmas del esquema optico del perfil: todos los pares de superficies; devuelve cuantos */
+static int opticsGhosts(const Profile *p, float fnum, Ghost *all) {
+	const Surf *S; int n;
+	int opt = (int)(p->optics + 0.5f);
+	if (opt == 1) { S = OPT_DG; n = (int)(sizeof(OPT_DG) / sizeof(Surf)); }
+	else if (opt == 2) { S = OPT_TR; n = (int)(sizeof(OPT_TR) / sizeof(Surf)); }
+	else if (opt == 3) { S = OPT_AN; n = (int)(sizeof(OPT_AN) / sizeof(Surf)); }
+	else return 0;
+	double n0[MAX_SURF], n1[MAX_SURF]; int stop = -1;
+	double np = 1.0;
+	for (int k = 0; k < n; ++k) { n0[k] = np; if (S[k].n == 0) { stop = k; n1[k] = np; } else n1[k] = S[k].n; np = n1[k]; }
+	if (stop < 0) return 0;
+	/* sistema entero: focal y distancia al sensor enfocando a infinito */
+	M2 M = { 1, 0, 0, 1 }, Ma0 = M;
+	for (int k = 0; k < n; ++k) {
+		if (k == stop) Ma0 = M;
+		if (k != stop) M = m2mul(mR(n0[k], n1[k], S[k].R), M);
+		M = m2mul(mT(S[k].d), M);
+	}
+	if (fabs(M.c) < 1e-9) return 0;
+	double bfd = -M.a / M.c, f = -1.0 / M.c;
+	double sc = (double)(p->focal > 1 ? p->focal : 50) / f;			/* escala del esquema a la focal del perfil */
+	double N = fnum > 0.5f ? fnum : 2.0;
+	double ha = fabs(Ma0.a) * f / (2.0 * N);						/* radio del diafragma (mm del esquema) */
+	double he = S[0].ap;
+	const double W = 36.0;											/* ancho del sensor de referencia (mm) */
+	static const double LAM[3] = { 640.0, 540.0, 460.0 };
+	int coat = (int)(p->coating + 0.5f);
+	int na = 0;
+	for (int i = 0; i < n; ++i) {
+		if (i == stop) continue;
+		for (int j = 0; j < i; ++j) {
+			if (j == stop || (j < stop && stop < i)) continue;		/* cruzaria el diafragma tres veces: casi todo se pierde */
+			M2 G = { 1, 0, 0, 1 }, Ma = Ma0; int haveA = (i > stop && j > stop);
+			for (int k = 0; k < i; ++k) { if (k != stop) G = m2mul(mR(n0[k], n1[k], S[k].R), G); G = m2mul(mT(S[k].d), G); }
+			G = m2mul(mL(S[i].R), G);								/* refleja en i: ahora va hacia atras */
+			for (int k = i - 1; k > j; --k) { G = m2mul(mT(S[k].d), G); if (k != stop) G = m2mul(mR(n1[k], n0[k], -S[k].R), G); }
+			G = m2mul(mT(S[j].d), G);
+			G = m2mul(mL(-S[j].R), G);								/* refleja en j: otra vez hacia delante */
+			for (int k = j + 1; k < n; ++k) {
+				G = m2mul(mT(S[k - 1].d), G);
+				if (k == stop && !haveA) { Ma = G; haveA = 1; }
+				if (k != stop) G = m2mul(mR(n0[k], n1[k], S[k].R), G);
+			}
+			G = m2mul(mT(bfd), G);
+			if (!haveA || fabs(Ma.a) < 1e-6) continue;
+			Ghost g; memset(&g, 0, sizeof(g));
+			g.k = (float)((G.b - G.a * Ma.b / Ma.a) / f);
+			g.radius = (float)(fabs(G.a / Ma.a) * ha * sc / W);
+			g.clipK = (float)(G.b / f);
+			g.clipR = (float)(fabs(G.a) * he * sc / W);
+			if (g.radius < 0.003f) g.radius = 0.003f;
+			double rr = g.radius < g.clipR ? g.radius : g.clipR; if (rr < 0.003) rr = 0.003;
+			for (int c = 0; c < 3; ++c)
+				g.col[c] = (float)(reflectance(n0[i], n1[i], coat, LAM[c], i) * reflectance(n0[j], n1[j], coat, LAM[c], j) / (0.04 * 0.04)
+				                   * (0.02 * 0.02) / (rr * rr) * (g.radius < g.clipR ? 1.0 : (double)(g.clipR * g.clipR) / (double)(g.radius * g.radius)));
+			g.strength = g.col[0] * 0.3f + g.col[1] * 0.6f + g.col[2] * 0.1f;
+			if (fabs(g.k) > 6.0f || g.strength < 1e-9f) continue;
+			all[na++] = g;
+		}
+	}
+	return na;
+}
+
+/* fantasmas del perfil (como mucho MAX_GHOSTS): los puestos a mano y los mas brillantes del esquema */
+static int ghostsOf(const Profile *p, float fnum, Ghost *out) {
+	Ghost all[MAX_SURF * MAX_SURF / 2];
+	int na = opticsGhosts(p, fnum, all);
+	/* fantasmas a mano: ocupan los primeros sitios */
+	int m = 0;
+	const float *mg[2] = { &p->ghost_a_pos, &p->ghost_b_pos };
+	for (int q = 0; q < 2; ++q) {
+		float pos = mg[q][0], size = mg[q][1], gain = mg[q][2], tint = clampf(mg[q][3], 0.0f, 1.0f);
+		if (gain <= 1.0e-4f || size <= 1.0e-4f) continue;
+		static const float C0[3] = { 1.0f, 0.85f, 0.6f }, C1[3] = { 1.0f, 1.0f, 1.0f }, C2[3] = { 0.65f, 0.45f, 1.0f };
+		Ghost g; g.k = pos; g.radius = clampf(size, 0.003f, 1.0f); g.clipK = pos; g.clipR = 10.0f; g.strength = gain;
+		for (int c = 0; c < 3; ++c)
+			g.col[c] = gain * (tint < 0.5f ? C0[c] + (C1[c] - C0[c]) * tint * 2.0f : C1[c] + (C2[c] - C1[c]) * (tint * 2.0f - 1.0f));
+		out[m++] = g;
+	}
+	/* y los mas brillantes del esquema hasta MAX_GHOSTS */
+	while (m < MAX_GHOSTS && na > 0) {
+		int b = 0; for (int q = 1; q < na; ++q) if (all[q].strength > all[b].strength) b = q;
+		out[m] = all[b]; all[b] = all[--na];
+		/* ganancia: el sol de DCS es mucho menos brillante que el de verdad (miles de veces, no cientos de miles), asi que
+		   los fantasmas se suben y su margen se comprime (la intensidad queda como la raiz de la fisica, con tope); los
+		   muy grandes, que serian solo un velo de color sobre toda la imagen, se atenuan */
+		float st = out[m].strength > 1e-9f ? out[m].strength : 1e-9f, rb = out[m].radius / 0.15f;
+		float gk = 5.0f / sqrtf(st) / (1.0f + rb * rb);
+		gk /= 1.0f + st * gk / 2.0f;
+		for (int c = 0; c < 3; ++c) out[m].col[c] *= gk;
+		++m;
+	}
+	return m;
+}
+
+/* parametros de los destellos (cbuffer b1, 136 floats): cabecera y fantasmas del perfil en uso; en una mezcla de
+   perfiles, los del anterior se apagan en la primera mitad y los del nuevo se encienden en la segunda */
+#define FLARE_FLOATS 136
+static void flareParams(float *F) {
+	memset(F, 0, FLARE_FLOATS * sizeof(float));
+	const Profile *p = &g_prof[g_curProf];
+	float t = blendT(), fade = 1.0f;
+	if (t < 1.0f) { if (t < 0.5f) { p = &g_prof[g_profFrom]; fade = 1.0f - 2.0f * t; } else fade = 2.0f * t - 1.0f; }
+	float fn = fEffOf(p);
+	float st = log2f(fn / p->fopen); if (st < 0) st = 0;
+	Ghost g[MAX_GHOSTS];
+	int n = (p->ghosts * g_cfg.flare > 1.0e-4f) ? ghostsOf(p, fn, g) : 0;
+	F[0] = (float)n;
+	F[1] = clampf(p->streak_tint, 0.0f, 1.0f);
+	F[2] = p->veil * g_cfg.flare * fade;
+	/* la estrella sale con laminas rectas: crece al cerrar el diafragma */
+	float straight = 1.0f - (p->roundness + (1.0f - p->roundness) * p->open_round * clampf(1.0f - st, 0.0f, 1.0f));
+	F[3] = (p->blades >= 3.0f) ? p->star * g_cfg.flare * fade * clampf(straight + 0.15f * st, 0.0f, 1.5f) : 0.0f;
+	F[4] = 0.05f * (1.0f + 0.5f * st);								/* largo de las puntas (fraccion del ancho) */
+	F[5] = p->squeeze > 1.01f ? p->squeeze : 1.0f;					/* anamorfico: fantasmas alargados en horizontal */
+	for (int k = 0; k < n; ++k) {
+		F[8 + k * 4] = g[k].k; F[9 + k * 4] = g[k].radius; F[10 + k * 4] = g[k].clipK; F[11 + k * 4] = g[k].clipR;
+		F[72 + k * 4] = g[k].col[0] * fade; F[73 + k * 4] = g[k].col[1] * fade; F[74 + k * 4] = g[k].col[2] * fade;
+	}
 }
 
 /* cambia de perfil; con secs > 0, mezclando el anterior con el nuevo */
@@ -447,6 +652,10 @@ static void osdLens(void) {
 static void logLens(const char *why) {
 	const Profile *p = &g_prof[g_curProf];
 	slog("%s: perfil '%s' (%d/%d) a f/%.1f (plena apertura f/%.1f)", why, p->name, g_curProf + 1, g_nprof, fEff(), p->fopen);
+	Ghost g[MAX_GHOSTS];
+	int n = ghostsOf(p, fEffOf(p), g);
+	if (n > 0) slog("  esquema optico %d, tratamiento %d: %d fantasmas; el mas brillante en %.2f x la posicion de la luz, radio %.3f del ancho",
+	                (int)(p->optics + 0.5f), (int)(p->coating + 0.5f), n, g[0].k, g[0].radius);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -476,7 +685,11 @@ static ID3D11Texture2D *g_pyr[3]; static ID3D11ShaderResourceView *g_pyrSrv[3]; 
 static ID3D11Texture2D *g_tile[2]; static ID3D11ShaderResourceView *g_tileSrv[2]; static ID3D11UnorderedAccessView *g_tileUav[2];	/* mosaicos */
 static ID3D11Texture2D *g_fl1, *g_fl2, *g_fl3; static ID3D11ShaderResourceView *g_fl1Srv, *g_fl2Srv, *g_fl3Srv; static ID3D11UnorderedAccessView *g_fl1Uav, *g_fl2Uav, *g_fl3Uav;	/* destellos */
 static ID3D11Buffer *g_state; static ID3D11ShaderResourceView *g_stateSrv; static ID3D11UnorderedAccessView *g_stateUav;
-static ID3D11Buffer *g_params;
+static ID3D11Buffer *g_params, *g_flareCb;
+static ID3D11BlendState *g_bsAdd;
+/* luces salpicadas: mosaicos de 8x8 (luz elegida y posicion) y la imagen de los discos (media resolucion) */
+static ID3D11Texture2D *g_sprT[2], *g_spr; static ID3D11ShaderResourceView *g_sprTSrv[2], *g_sprSrv; static ID3D11UnorderedAccessView *g_sprTUav[2]; static ID3D11RenderTargetView *g_sprRtv;
+static ID3D11ComputeShader *g_csSprPick; static ID3D11VertexShader *g_vsSpr; static ID3D11PixelShader *g_psSpr;
 static ID3D11Buffer *g_stateRead;
 static ID3D11SamplerState *g_samp;
 static ID3D11RasterizerState *g_rs;
@@ -537,7 +750,7 @@ static ID3DBlob *compileOne(const char *src, size_t n, const char *entry, const 
 }
 
 static void releaseShaders(void) {
-	SAFE_RELEASE(g_csFocus); SAFE_RELEASE(g_csDown); SAFE_RELEASE(g_csPre); SAFE_RELEASE(g_csTileMax); SAFE_RELEASE(g_csTileDilate); SAFE_RELEASE(g_csBokeh); SAFE_RELEASE(g_csFilter); SAFE_RELEASE(g_csBright); SAFE_RELEASE(g_csStreak); SAFE_RELEASE(g_csGBlur); SAFE_RELEASE(g_csSunReduce); SAFE_RELEASE(g_vsFull); SAFE_RELEASE(g_psComp);
+	SAFE_RELEASE(g_csFocus); SAFE_RELEASE(g_csDown); SAFE_RELEASE(g_csPre); SAFE_RELEASE(g_csTileMax); SAFE_RELEASE(g_csTileDilate); SAFE_RELEASE(g_csBokeh); SAFE_RELEASE(g_csFilter); SAFE_RELEASE(g_csBright); SAFE_RELEASE(g_csStreak); SAFE_RELEASE(g_csGBlur); SAFE_RELEASE(g_csSunReduce); SAFE_RELEASE(g_vsFull); SAFE_RELEASE(g_psComp); SAFE_RELEASE(g_csSprPick); SAFE_RELEASE(g_vsSpr); SAFE_RELEASE(g_psSpr);
 	g_shMs = 0;
 }
 
@@ -565,6 +778,7 @@ static int buildShaders(UINT ms) {
 	MKCS(g_csTileDilate, "CS_TileDilate")
 	MKCS(g_csBokeh, "CS_Bokeh")
 	MKCS(g_csFilter, "CS_Filter")
+	MKCS(g_csSprPick, "CS_SprPick")
 	MKCS(g_csBright, "CS_Bright")
 	MKCS(g_csStreak, "CS_Streak")
 	MKCS(g_csGBlur, "CS_GBlur")
@@ -576,6 +790,14 @@ static int buildShaders(UINT ms) {
 	         ID3D10Blob_Release(b); } else ok = 0;
 	b = compileOne(src, n, "PS_Composite", "ps_5_0", ms, g_cfg.transpose);
 	if (b) { hr = ID3D11Device_CreatePixelShader(g_dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &g_psComp);
+	         if (FAILED(hr)) ok = 0;
+	         ID3D10Blob_Release(b); } else ok = 0;
+	b = compileOne(src, n, "VS_Spr", "vs_5_0", ms, g_cfg.transpose);
+	if (b) { hr = ID3D11Device_CreateVertexShader(g_dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &g_vsSpr);
+	         if (FAILED(hr)) ok = 0;
+	         ID3D10Blob_Release(b); } else ok = 0;
+	b = compileOne(src, n, "PS_Spr", "ps_5_0", ms, g_cfg.transpose);
+	if (b) { hr = ID3D11Device_CreatePixelShader(g_dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &g_psSpr);
 	         if (FAILED(hr)) ok = 0;
 	         ID3D10Blob_Release(b); } else ok = 0;
 	free(src);
@@ -596,6 +818,8 @@ static void releaseSized(void) {
 	SAFE_RELEASE(g_bokehSrv); SAFE_RELEASE(g_bokehUav); SAFE_RELEASE(g_bokeh);
 	SAFE_RELEASE(g_bokeh2Srv); SAFE_RELEASE(g_bokeh2Uav); SAFE_RELEASE(g_bokeh2);
 	SAFE_RELEASE(g_nearSrv); SAFE_RELEASE(g_nearUav); SAFE_RELEASE(g_near); SAFE_RELEASE(g_near2Srv); SAFE_RELEASE(g_near2Uav); SAFE_RELEASE(g_near2);
+	for (int i = 0; i < 2; i++) { SAFE_RELEASE(g_sprTSrv[i]); SAFE_RELEASE(g_sprTUav[i]); SAFE_RELEASE(g_sprT[i]); }
+	SAFE_RELEASE(g_sprSrv); SAFE_RELEASE(g_sprRtv); SAFE_RELEASE(g_spr);
 	for (int i = 0; i < 3; i++) { SAFE_RELEASE(g_pyrSrv[i]); SAFE_RELEASE(g_pyrUav[i]); SAFE_RELEASE(g_pyr[i]); }
 	for (int i = 0; i < 2; i++) { SAFE_RELEASE(g_tileSrv[i]); SAFE_RELEASE(g_tileUav[i]); SAFE_RELEASE(g_tile[i]); }
 	SAFE_RELEASE(g_fl1Srv); SAFE_RELEASE(g_fl1Uav); SAFE_RELEASE(g_fl1); SAFE_RELEASE(g_fl2Srv); SAFE_RELEASE(g_fl2Uav); SAFE_RELEASE(g_fl2); SAFE_RELEASE(g_fl3Srv); SAFE_RELEASE(g_fl3Uav); SAFE_RELEASE(g_fl3);
@@ -671,6 +895,21 @@ static int buildSized(UINT w, UINT h, DXGI_FORMAT hdrFmt) {
 	}
 	if (FAILED(hr)) { slog("vistas de los recursos propios: error"); releaseSized(); return 0; }
 	for (int i = 0; i < 3; i++) if (!mkPyr(hw, hh, &g_pyr[i], &g_pyrSrv[i], &g_pyrUav[i])) { slog("piramides: error"); releaseSized(); return 0; }
+	{	/* luces salpicadas */
+		UINT sw = (hw + 7) / 8, sh = (hh + 7) / 8;
+		HRESULT h2 = S_OK;
+		for (int i = 0; i < 2; i++) {
+			g_sprT[i] = mkTex(sw, sh, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+			if (!g_sprT[i]) { releaseSized(); return 0; }
+			h2 |= ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_sprT[i], NULL, &g_sprTSrv[i]);
+			h2 |= ID3D11Device_CreateUnorderedAccessView(g_dev, (ID3D11Resource *)g_sprT[i], NULL, &g_sprTUav[i]);
+		}
+		g_spr = mkTex(hw, hh, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET);
+		if (!g_spr) { releaseSized(); return 0; }
+		h2 |= ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_spr, NULL, &g_sprSrv);
+		h2 |= ID3D11Device_CreateRenderTargetView(g_dev, (ID3D11Resource *)g_spr, NULL, &g_sprRtv);
+		if (FAILED(h2)) { slog("luces salpicadas: error al crear los recursos"); releaseSized(); return 0; }
+	}
 	g_resW = w; g_resH = h; g_resFmt = hdrFmt;
 	slog("recursos propios: %ux%u (media %ux%u), formato HDR %d", w, h, hw, hh, (int)hdrFmt);
 	return 1;
@@ -681,6 +920,8 @@ static int buildFixed(void) {
 	D3D11_BUFFER_DESC bd; memset(&bd, 0, sizeof(bd));
 	bd.ByteWidth = 272; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_params))) return 0;
+	bd.ByteWidth = FLARE_FLOATS * 4;
+	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_flareCb))) return 0;
 	float zero[32] = {0};
 	memset(&bd, 0, sizeof(bd));
 	bd.ByteWidth = 128; bd.Usage = D3D11_USAGE_DEFAULT;
@@ -707,6 +948,10 @@ static int buildFixed(void) {
 	D3D11_BLEND_DESC bl; memset(&bl, 0, sizeof(bl));
 	bl.RenderTarget[0].BlendEnable = FALSE; bl.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 	if (FAILED(ID3D11Device_CreateBlendState(g_dev, &bl, &g_bs))) return 0;
+	bl.RenderTarget[0].BlendEnable = TRUE;		/* suma (luces salpicadas) */
+	bl.RenderTarget[0].SrcBlend = bl.RenderTarget[0].DestBlend = bl.RenderTarget[0].SrcBlendAlpha = bl.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+	bl.RenderTarget[0].BlendOp = bl.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+	if (FAILED(ID3D11Device_CreateBlendState(g_dev, &bl, &g_bsAdd))) return 0;
 	for (int i = 0; i < QN; i++) {
 		D3D11_QUERY_DESC q = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
 		ID3D11Device_CreateQuery(g_dev, &q, &g_qDis[i]);
@@ -826,7 +1071,7 @@ static void onSetTargets(ID3D11DeviceContext *c, UINT n, ID3D11RenderTargetView 
 /* Estado de DCS: se guarda todo lo que LensDOF toca y se devuelve igual        */
 /* ------------------------------------------------------------------------- */
 #define SB_CI 256
-#define SB_SRV 12	/* ranuras de texturas que usa LensDOF (t0-t11) */
+#define SB_SRV 15	/* ranuras de texturas que usa LensDOF (t0-t14) */
 #define SB_UAV 6	/* ranuras UAV (u0-u5) */
 typedef struct {
 	ID3D11ComputeShader *cs; ID3D11ClassInstance *csCi[SB_CI]; UINT csN;
@@ -834,6 +1079,7 @@ typedef struct {
 	ID3D11PixelShader *ps; ID3D11ClassInstance *psCi[SB_CI]; UINT psN;
 	ID3D11ShaderResourceView *psSrv[SB_SRV]; ID3D11SamplerState *psSamp[1], *csSamp[1]; ID3D11Buffer *psCb[8];
 	ID3D11VertexShader *vs; ID3D11ClassInstance *vsCi[SB_CI]; UINT vsN;
+	ID3D11ShaderResourceView *vsSrv[2]; ID3D11Buffer *vsCb[2];	/* VS: t12-t13 y b0-b1 (luces salpicadas) */
 	ID3D11GeometryShader *gs; ID3D11ClassInstance *gsCi[SB_CI]; UINT gsN;
 	ID3D11HullShader *hs; ID3D11ClassInstance *hsCi[SB_CI]; UINT hsN;
 	ID3D11DomainShader *ds; ID3D11ClassInstance *dsCi[SB_CI]; UINT dsN;
@@ -859,6 +1105,8 @@ static void stateSave(ID3D11DeviceContext *c, StateBlock *b) {
 	ID3D11DeviceContext_CSGetSamplers(c, 0, 1, b->csSamp);
 	ID3D11DeviceContext_PSGetConstantBuffers(c, 0, 8, b->psCb);
 	b->vsN = SB_CI; ID3D11DeviceContext_VSGetShader(c, &b->vs, b->vsCi, &b->vsN);
+	ID3D11DeviceContext_VSGetShaderResources(c, 12, 2, b->vsSrv);
+	ID3D11DeviceContext_VSGetConstantBuffers(c, 0, 2, b->vsCb);
 	b->gsN = SB_CI; ID3D11DeviceContext_GSGetShader(c, &b->gs, b->gsCi, &b->gsN);
 	b->hsN = SB_CI; ID3D11DeviceContext_HSGetShader(c, &b->hs, b->hsCi, &b->hsN);
 	b->dsN = SB_CI; ID3D11DeviceContext_DSGetShader(c, &b->ds, b->dsCi, &b->dsN);
@@ -882,6 +1130,8 @@ static void stateRestore(ID3D11DeviceContext *c, StateBlock *b) {
 	ID3D11DeviceContext_IASetInputLayout(c, b->il);
 	ID3D11DeviceContext_IASetPrimitiveTopology(c, b->topo);
 	ID3D11DeviceContext_VSSetShader(c, b->vs, b->vsCi, b->vsN);
+	ID3D11DeviceContext_VSSetShaderResources(c, 12, 2, b->vsSrv);
+	ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 2, b->vsCb);
 	ID3D11DeviceContext_GSSetShader(c, b->gs, b->gsCi, b->gsN);
 	ID3D11DeviceContext_HSSetShader(c, b->hs, b->hsCi, b->hsN);
 	ID3D11DeviceContext_DSSetShader(c, b->ds, b->dsCi, b->dsN);
@@ -903,6 +1153,7 @@ static void stateRestore(ID3D11DeviceContext *c, StateBlock *b) {
 	if (b->ds) ID3D11DomainShader_Release(b->ds);
 	relArr((void **)b->csCi, b->csN); relArr((void **)b->psCi, b->psN); relArr((void **)b->vsCi, b->vsN);
 	relArr((void **)b->gsCi, b->gsN); relArr((void **)b->hsCi, b->hsN); relArr((void **)b->dsCi, b->dsN);
+	relArr((void **)b->vsSrv, 2); relArr((void **)b->vsCb, 2);
 	relArr((void **)b->csSrv, SB_SRV); relArr((void **)b->csUav, SB_UAV); relArr((void **)b->csCb, 8);
 	relArr((void **)b->psSrv, SB_SRV); relArr((void **)b->psSamp, 1); relArr((void **)b->csSamp, 1); relArr((void **)b->psCb, 8);
 	relArr((void **)b->rtv, 8);
@@ -969,9 +1220,16 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		g_cfg.focus_manual, g_cfg.focus_smooth, dt, (float)g_cfg.debug,
 		(float)g_cfg.samples, g_cfg.focus_max, g_cfg.focus_spread, (float)g_cfg.focus_mode,
 		g_cfg.focus_area, extFocusNow(), g_cfg.focus_hold, g_cfg.focus_switch };
-	profParams(P + 20);
+	float Q[16];
+	profParams(Q);
+	memcpy(P + 20, Q, 12 * sizeof(float));
 	P[31] = g_cfg.bokeh_lights;
 	fxParams(P + 32);
+	memcpy(P + 43, Q + 12, 4 * sizeof(float));		/* remolino, ancho del borde, centro detras / delante */
+	float F[FLARE_FLOATS];
+	flareParams(F);
+	int sprites = g_cfg.bokeh_sprites && g_cfg.bokeh_lights > 1.0e-3f && g_csSprPick && g_vsSpr && g_psSpr;
+	F[6] = sprites ? 1.0f : 0.0f;
 	{	/* aviso en pantalla: entra en 0,15 s y se va en los ultimos 0,4 s */
 		double age = secsNow() - g_osdT0;
 		size_t n = strlen(g_osdText);
@@ -1000,7 +1258,8 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	if (ms > 1) ID3D11DeviceContext_ResolveSubresource(c, (ID3D11Resource *)g_color, 0, hdr, 0, DXGI_FORMAT_R16G16B16A16_FLOAT);
 	else ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)g_color, hdr);
 
-	ID3D11Buffer *cbs[8] = { g_params, NULL, NULL, NULL, NULL, NULL, NULL, view };
+	ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)g_flareCb, 0, NULL, F, 0, 0);
+	ID3D11Buffer *cbs[8] = { g_params, g_flareCb, NULL, NULL, NULL, NULL, NULL, view };
 	ID3D11DeviceContext_CSSetConstantBuffers(c, 0, 8, cbs);
 	ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 8, cbs);
 	ID3D11ShaderResourceView *nullS[SB_SRV] = { NULL };
@@ -1028,10 +1287,46 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_Dispatch(c, (hw + 7) / 8, (hh + 7) / 8, 1);
 		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
 	}
+	/* 2a. luces salpicadas: la luz puntual mas destacada de cada mosaico de 8x8 y un disco por cada una (se suman en
+	   g_spr, media resolucion) */
+	if (sprites) {
+		UINT sw = (hw + 7) / 8, sh = (hh + 7) / 8;
+		ID3D11ShaderResourceView *s[4] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv };
+		ID3D11DeviceContext_CSSetShaderResources(c, 0, 4, s);
+		ID3D11UnorderedAccessView *u[4] = { NULL, NULL, g_sprTUav[0], g_sprTUav[1] };
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 4, u, NULL);
+		ID3D11DeviceContext_CSSetShader(c, g_csSprPick, NULL, 0);
+		ID3D11DeviceContext_Dispatch(c, sw, sh, 1);
+		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
+		ID3D11DeviceContext_CSSetShaderResources(c, 0, SB_SRV, nullS);
+		float zero4[4] = { 0, 0, 0, 0 };
+		ID3D11DeviceContext_ClearRenderTargetView(c, g_sprRtv, zero4);
+		ID3D11DeviceContext_OMSetRenderTargets(c, 1, &g_sprRtv, NULL);
+		D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)hw, (float)hh, 0.0f, 1.0f };
+		ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
+		ID3D11DeviceContext_RSSetState(c, g_rs);
+		ID3D11DeviceContext_OMSetDepthStencilState(c, g_dss, 0);
+		float bf[4] = { 0, 0, 0, 0 };
+		ID3D11DeviceContext_OMSetBlendState(c, g_bsAdd, bf, 0xFFFFFFFF);
+		ID3D11DeviceContext_IASetInputLayout(c, NULL);
+		ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+		ID3D11DeviceContext_VSSetShader(c, g_vsSpr, NULL, 0);
+		ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 2, cbs);
+		ID3D11DeviceContext_VSSetShaderResources(c, 12, 2, g_sprTSrv);
+		ID3D11DeviceContext_PSSetShader(c, g_psSpr, NULL, 0);
+		ID3D11ShaderResourceView *ps[4] = { NULL, NULL, g_halfSrv, g_stateSrv };
+		ID3D11DeviceContext_PSSetShaderResources(c, 0, 4, ps);
+		ID3D11DeviceContext_DrawInstanced(c, 4, sw * sh, 0, 0);
+		ID3D11ShaderResourceView *n2[2] = { NULL, NULL };
+		ID3D11DeviceContext_VSSetShaderResources(c, 12, 2, n2);
+		ID3D11DeviceContext_PSSetShaderResources(c, 0, SB_SRV, nullS);
+		ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
+	}
 	/* 2b. capas premultiplicadas (nivel 0 de las piramides) y sus niveles de detalle */
 	{
 		ID3D11ShaderResourceView *s[4] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv };
 		ID3D11DeviceContext_CSSetShaderResources(c, 0, 4, s);
+		ID3D11DeviceContext_CSSetShaderResources(c, 13, 1, &g_sprTSrv[1]);
 		ID3D11UnorderedAccessView *u[5] = { NULL, NULL, g_pyrUav[0], g_pyrUav[1], g_pyrUav[2] };
 		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 5, u, NULL);
 		ID3D11DeviceContext_CSSetShader(c, g_csPre, NULL, 0);
@@ -1080,13 +1375,14 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_CSSetShader(c, NULL, NULL, 0);
 	}
 	/* 3c. destellos (ver los pasos abajo) */
-	if (P[34] > 1.0e-4f || P[36] > 1.0e-4f) {
+	int flareOn = P[36] > 1.0e-4f || F[2] > 1.0e-4f || F[3] > 1.0e-4f;	/* fantasmas, velo o estrella: hace falta la luz dominante */
+	if (P[34] > 1.0e-4f || flareOn) {
 		ID3D11ShaderResourceView *s[8] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, NULL, NULL, NULL, NULL };
 		ID3D11DeviceContext_CSSetShaderResources(c, 0, 8, s);
 		/* pasos: {sombreador, origen (t7), destino, separacion, direccion / suavizado vertical}
 		   entorno: imagen difuminada g_half -> g_fl1 -> g_fl2 (sigma 16 px); luces: g_fl3 (CS_Bright con g_fl2 en t7);
 		   raya: g_fl3 -> g_fl1 -> g_fl3 -> g_fl1. Los fantasmas no usan imagen: CS_SunReduce (abajo) */
-		int gh = P[36] > 1.0e-4f, sk = P[34] > 1.0e-4f;
+		int gh = flareOn, sk = P[34] > 1.0e-4f;
 		struct { ID3D11ComputeShader *cs; ID3D11ShaderResourceView *src; ID3D11UnorderedAccessView *dst; float step, dir; int on; } st[6] = {
 			{ g_csGBlur, g_halfSrv, g_fl1Uav, 4.0f, 0.0f, 1 },
 			{ g_csGBlur, g_fl1Srv, g_fl2Uav, 4.0f, 1.0f, 1 },
@@ -1136,6 +1432,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_PSSetShader(c, g_psComp, NULL, 0);
 		ID3D11ShaderResourceView *s[8] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, g_bokeh2Srv, g_stencilSrv, g_near2Srv, g_fl1Srv };
 		ID3D11DeviceContext_PSSetShaderResources(c, 0, 8, s);
+		ID3D11DeviceContext_PSSetShaderResources(c, 14, 1, &g_sprSrv);
 		ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &g_samp);
 		ID3D11DeviceContext_Draw(c, 3, 0);
 		ID3D11DeviceContext_PSSetShaderResources(c, 0, SB_SRV, nullS);
@@ -1500,6 +1797,7 @@ static int setKey(const char *k, double v, float secs) {
 	else if (!strcmp(k, "breath_far")) c->breath_far = f;
 	else if (!strcmp(k, "bokeh_lights")) animStart(&c->bokeh_lights, c->bokeh_lights, clampf(f, 0.0f, 5.0f), clampf(f, 0.0f, 5.0f), secs, 0);
 	else if (!strcmp(k, "osd")) c->osd = v != 0;
+	else if (!strcmp(k, "bokeh_sprites")) c->bokeh_sprites = v != 0;
 	else if (!strcmp(k, "transition")) c->transition = clampf(f, 0.0f, 30.0f);
 	else return 0;
 	cfgClampFx(c);
@@ -1608,7 +1906,7 @@ static int l_info(lua_State *L) {
 	tnum(L, "focus_smooth", c.focus_smooth); tnum(L, "focus_hold", c.focus_hold); tnum(L, "focus_switch", c.focus_switch);
 	tnum(L, "vignette", c.vignette); tnum(L, "ca_lateral", c.ca_lateral); tnum(L, "flare", c.flare);
 	tnum(L, "breathing", c.breathing); tnum(L, "bokeh_lights", c.bokeh_lights);
-	tbool(L, "osd", c.osd); tnum(L, "transition", c.transition); tbool(L, "transitioning", anim);
+	tbool(L, "osd", c.osd); tbool(L, "bokeh_sprites", c.bokeh_sprites); tnum(L, "transition", c.transition); tbool(L, "transitioning", anim);
 	tnum(L, "external", ext);
 	if (have) {
 		tnum(L, "focus", st[0]); tnum(L, "target", st[1]); tstr(L, "source", orig[o]);

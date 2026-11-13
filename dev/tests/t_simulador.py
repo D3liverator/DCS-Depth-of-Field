@@ -22,7 +22,7 @@ def ok(cond, msg):
 
 
 P = B.perfiles()
-ok(len(P) >= 6, 'perfiles leidos: %s' % ', '.join(P))
+ok(len(P) >= 5, 'perfiles leidos: %s' % ', '.join(P))
 
 # escena: avion enfocado delante de un fondo con luces
 col, dist = B.escena(320, 180)
@@ -46,7 +46,7 @@ H, W = dist.shape
 
 
 def disco(name, fnum=0, gx=2, gy=1):
-    L = B.params(P[name], fnum)
+    L = B.params(P[name] if isinstance(name, str) else name, fnum)
     img, _ = B.render(col, dist, L, 20.0, B.lente_k(W, 20.0, fov_deg=10.0, fnum=L['f'], strength=4.0), maxR=0.06 * W,
                       samples=64)
     x, y = int((gx + 0.5) * W / 5), int((gy + 0.5) * H / 3)
@@ -67,7 +67,7 @@ m2 = disco('Helios 44-2', gx=0, gy=0)
 ok(m2.sum() < 0.85 * m1.sum(), 'Helios 44-2: ojo de gato en la esquina (%d px frente a %d)' % (m2.sum(), m1.sum()))
 
 # Hexagonal: 6 lados (la distancia del borde al centro oscila 6 veces alrededor del disco)
-m = disco('Hexagonal')
+m = disco(dict(B.DEF, fopen=2.8, blades=6, rotation=15, roundness=0, open_round=0))
 cy, cx = [v.mean() for v in np.nonzero(m)]
 ang = np.linspace(0, 2 * math.pi, 360, endpoint=False)
 rad = []
@@ -81,6 +81,32 @@ for a in ang:
     rad.append(r)
 spec = np.abs(np.fft.rfft(np.array(rad) - np.mean(rad)))
 ok(int(np.argmax(spec[1:20])) + 1 == 6, 'Hexagonal: 6 lados (armonico %d)' % (int(np.argmax(spec[1:20])) + 1))
+
+# remolino: en el borde de la imagen el disco del Biotar queda alargado en la direccion tangencial (a la izquierda del
+# centro, en vertical) y mas estrecho que el del Helios
+def ejes(name, gx, gy):
+    m = disco(name, gx=gx, gy=gy)
+    ys, xs = np.nonzero(m)
+    return (xs.max() - xs.min() + 1), (ys.max() - ys.min() + 1)
+
+
+wb, hb = ejes('Biotar 75', 0, 1)
+wh, hh = ejes('Helios 44-2', 0, 1)
+ok(hb > 1.5 * wb, 'Biotar 75: remolino, disco alargado en tangencial en el borde (%dx%d)' % (wb, hb))
+ok(wb / hb < wh / hh, 'Biotar 75: mas remolino que el Helios 44-2 (%.2f frente a %.2f)' % (wb / hb, wh / hh))
+wc, hc = ejes('Biotar 75', 2, 1)
+ok(abs(wc - hc) <= 3, 'Biotar 75: en el centro el disco es redondo (%dx%d)' % (wc, hc))
+
+# reparto de la luz: el Trioplan tiene un aro fino en el borde; delante del enfoque, centro brillante y borde blando
+T = B.params(P['Trioplan 100'], 0)
+x = np.linspace(0, 1, 201)
+w = B.discW(x, T['rimB'], T['coreB'], T['rimW'])
+ok(w[-1] > 2.0 * w[150] and w[185] < 1.15 * w[150], 'Trioplan 100: aro fino y brillante en el borde (%.2f, %.2f, %.2f)' % (w[150], w[185], w[-1]))
+ok(w[0] > w[150], 'Trioplan 100: el centro algo mas claro que la zona media')
+wf = B.discW(x, T['rimF'], T['coreF'], T['rimW'])
+ok(wf[0] > 1.5 * wf[-1], 'Trioplan 100: delante del enfoque, centro brillante y borde blando (%.2f, %.2f)' % (wf[0], wf[-1]))
+ok(B.caScale(T, True)[0] > 1 > B.caScale(T, True)[2] and B.caScale(B.params(P['Helios 44-2'], 0), True)[1] > 1,
+   'color del borde: calido en el Trioplan (ca < 0), verde en el Helios (ca > 0)')
 
 # al cerrar el diafragma el caracter se suaviza
 a, b = B.params(P['Helios 44-2'], 0), B.params(P['Helios 44-2'], 8)
@@ -129,15 +155,19 @@ hlsl = open(os.path.join(B.LENS, 'lensdof.hlsl')).read()
 for frag in ('float2 e = float2(dir.x * lSqueeze, dir.y);', 'float m = th - seg * floor(th / seg) - seg * 0.5;',
              'float2 c2 = -sp * lCatEye;', 'rad / 24.0)), n0, min(256, 3 * n0))', 'rad * 1.7724539 / sqrt((float)n)',
              '(float)nf / (3.14159265 * c0 * c0 * max(c0 * c0, 0.25))', 'float ce = min(max(cqs, 0.0), c0);',
-             'smooth01(0.6, 1.0, r / max(R, 1.0e-3)) * 2.0', 'saturate(log2(1.0 + lumOf(c)) - 1.0)',
+             'float m = 1.0 - lSwirl * smooth01(0.08, 0.5, rho);', 'float dt = dir.x * u.y - dir.y * u.x;',
+             'float w = (rim >= 0.0) ? 1.0 + rim * 2.0 * e : 1.0 + rim * smooth01(1.0 - max(wd, 0.5), 1.0, x);',
+             'return max(w + core * (1.0 - x * x), 0.02);', 'float3 v = (lCA >= 0.0) ? float3(-1.0, 1.0, -1.0) : float3(1.0, 0.25, -1.0);',
+             'float wdg = max(lRimWidth, 1.7724539 / sqrt((float)nf));', 'saturate(log2(1.0 + lumOf(c)) - 1.0)',
              'nA += cov.g * rn * rn / ((float)nn * max(cq * cq, 0.25));', 'log2(max(rn, 1.0))', 'saturate(B.a * 4.0)',
              'float wb = 1.0 - smooth01(0.25, 1.0, -s);', 'float gap = length(float2(max(abs(dx) - 1, 0), max(abs(dy) - 1, 0)))',
-             '(1.0 - saturate(t))', 'float g = saturate((l / max(ring, 1.0e-4) - 3.0) / 6.0) * saturate(log2(1.0 + l / max(stateAt(2).w, 1.0e-4)) - 1.0);',
-             'c.rgb *= 1.0 + lLights * 3.0 * g;'):
+             '(1.0 - saturate(t))', 'return saturate((l / max(ring, 1.0e-4) - 3.0) / 6.0) * saturate(log2(1.0 + l / max(stateAt(2).w, 1.0e-4)) - 1.0);',
+             'else c.rgb *= 1.0 + lLights * 3.0 * g;'):
     ok(frag in hlsl, 'hlsl: ' + frag)
 src = open(os.path.join(AQUI, '..', 'native', 'lensdof.c')).read()
 for frag in ('clampf(1.0f - st / 2.5f, 0.0f, 1.0f)', 'clampf(1.0f - st / 3.0f, 0.0f, 1.0f)',
-             'clampf(1.0f - st / 1.5f, 0.0f, 1.0f)', '1.0f - 0.25f * (st > 3 ? 3 : st)'):
+             'clampf(1.0f - st / 1.5f, 0.0f, 1.0f)', '1.0f - 0.25f * (st > 3 ? 3 : st)',
+             'Q[12] = clampf(p->swirl, 0.0f, 0.9f) * clampf(1.0f - st / 2.5f, 0.0f, 1.0f);', 'Q[13] = clampf(p->rim_width, 0.02f, 1.0f);'):
     ok(frag in src, 'lensdof.c: ' + frag)
 
 print('%d fallos' % len(fallos))

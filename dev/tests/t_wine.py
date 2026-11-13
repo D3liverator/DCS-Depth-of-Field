@@ -43,7 +43,8 @@ def winpath(p):
     return 'Z:' + p.replace('/', '\\')
 
 
-def sandbox(name, **cfg):
+def sandbox(name, perfil=None, **cfg):
+    """perfil = (base, {clave: valor}): anade el perfil [Prueba], copia de `base` con esas claves cambiadas."""
     sg = os.path.join(T, name)
     os.makedirs(os.path.join(sg, 'Logs'))
     shutil.copytree(LENS, os.path.join(sg, 'Scripts', 'LensDOF'))
@@ -52,6 +53,16 @@ def sandbox(name, **cfg):
     for k, v in cfg.items():
         s = re.sub(r'(?m)^%s\s*=\s*[^;\r\n]*' % k, '%s = %s ' % (k, v), s)
     open(p, 'w', newline='').write(s)
+    if perfil:
+        p = os.path.join(sg, 'Scripts', 'LensDOF', 'LensDOF_perfiles.cfg')
+        s = open(p, newline='').read()
+        m = re.search(r'(?ms)^\[%s\]\r\n(.*?)(?=^\[|\Z)' % re.escape(perfil[0]), s)
+        cuerpo = m.group(1)
+        for k, v in perfil[1].items():
+            cuerpo, n = re.subn(r'(?m)^%s\s*=\s*[^;\r\n]*' % k, '%s = %s ' % (k, v), cuerpo)
+            if not n:
+                cuerpo += '%s = %s\r\n' % (k, v)
+        open(p, 'w', newline='').write(s.rstrip('\r\n') + '\r\n\r\n[Prueba]\r\n' + cuerpo)
     return sg
 
 
@@ -77,15 +88,16 @@ try:
     imgs = {}
     sinfx = dict(vignette=0, ca_lateral=0, flare=0, breathing=0)
 
-    def dibujar(name, secs, sol=None, entorno=None, **cfg):
-        sg = sandbox(name, **cfg)
+    def dibujar(name, secs, sol=None, entorno=None, perfil=None, **cfg):
+        sg = sandbox(name, perfil=perfil, **cfg)
         raw = os.path.join(sg, 'img.raw')
         r = subprocess.run(['xvfb-run', '-a', 'wine', exe, winpath(os.path.join(sg, 'Scripts', 'LensDOF')), '1', winpath(raw),
                             str(secs)] + ([str(sol[0]), str(sol[1])] if sol else []), cwd=sg, env=dict(ENV, **(entorno or {})), capture_output=True,
                            text=True, timeout=300)
         good = 'ok' in r.stdout.split()
         ok(good, 'prueba_d3d %s' % name + ('' if good else ': ' + (r.stdout + r.stderr)[-300:]))
-        img = np.frombuffer(open(raw, 'rb').read(), np.uint8).reshape(180, 320, 4)[..., :3].astype(float) if good else None
+        e = entorno or {}
+        img = np.frombuffer(open(raw, 'rb').read(), np.uint8).reshape(int(e.get('LENSDOF_PRUEBA_H', 180)), int(e.get('LENSDOF_PRUEBA_W', 320)), 4)[..., :3].astype(float) if good else None
         return img, open(os.path.join(sg, 'Logs', 'LensDOF.log')).read()
 
     for en, secs in ((0, 2), (1, 11)):
@@ -169,21 +181,42 @@ try:
     ok(m and abs(float(m[-1][0]) - 30) < 1.5 and m[-1][2] == 'modelo',
        'autofoco estable: el avion que se tapa a ratos sigue enfocado (%s)' % (m[-1:] if m else lgp[-200:]))
 
-    # efectos de lente (perfil Anamorfico): sin efectos frente a efectos al doble
+    # luces puntuales desenfocadas (v0.8): con bokeh_sprites cada una se dibuja con el disco de la lente. Escena de 40 luces
+    # sobre fondo oscuro; con el Trioplan el borde del disco es mas claro que su centro (aro) y la luz total se conserva
+    lu = dict(strength=20, sensor_mm=100, max_radius=4, **sinfx)
+    en = {'LENSDOF_ESCENA': 'luces', 'LENSDOF_PRUEBA_W': '640', 'LENSDOF_PRUEBA_H': '360'}
+    s1, lgs = dibujar('luces1', 2, entorno=en, profile='Trioplan 100', bokeh_sprites=1, **lu)
+    s0, _ = dibujar('luces0', 2, entorno=en, profile='Trioplan 100', bokeh_sprites=0, **lu)
+    ok('error' not in lgs.lower().replace('errores 0', ''), 'luces con su disco: registro sin errores')
+    if s1 is not None and s0 is not None:
+        hdr = lambda x: (x / 255.0) / np.maximum(1.0 - x / 255.0, 4e-3)
+        e1, e0 = hdr(s1).mean(), hdr(s0).mean()
+        ok(0.6 < e1 / e0 < 1.6, 'luces con su disco: la luz total se parece a la de sin ellas (%.3f frente a %.3f)' % (e1, e0))
+        g1, g0 = np.abs(np.diff(s1.mean(axis=2), axis=1)).mean(), np.abs(np.diff(s0.mean(axis=2), axis=1)).mean()
+        ok(g1 > 1.15 * g0, 'luces con su disco: discos con borde definido (aro del Trioplan), contraste %.2f frente a %.2f' % (g1, g0))
+
+    # efectos de lente (perfil Anamorfico): sin efectos frente a efectos al doble. Cada destello se prueba aparte con el
+    # perfil [Prueba] (copia del Anamorfico con los otros apagados)
+    base = dict(strength=100, max_radius=5, vignette=0, ca_lateral=0, breathing=0)
     f0, _ = dibujar('fx0', 2, profile='Anamorfico', strength=100, max_radius=5, **sinfx)
     f1, log1 = dibujar('fx1', 2, profile='Anamorfico', strength=100, max_radius=5, vignette=2, ca_lateral=2, flare=2, breathing=2)
-    f2, _ = dibujar('fx2', 2, profile='Anamorfico', strength=100, max_radius=5, vignette=0, ca_lateral=0, flare=2, breathing=0)
+    f2, _ = dibujar('fx2', 2, profile='Prueba', perfil=('Anamorfico', dict(ghosts=0, veil=0)), flare=2, **base)
     ok('error' not in log1.lower().replace('errores 0', ''), 'efectos: registro sin errores')
-    if f0 is not None and f1 is not None:
+    ok(re.search(r'esquema optico 3, tratamiento 1: 16 fantasmas; el mas brillante en -0\.70 x', log1) is not None,
+       'registro: fantasmas del esquema optico y los puestos a mano')
+    if f0 is not None and f1 is not None and f2 is not None:
         ok(np.isfinite(f1).all() and f1.max() > 0, 'efectos: imagen valida')
-        rc = f1[158:178, 298:318].mean() / max(f0[158:178, 298:318].mean(), 1e-3)   # esquina de abajo a la derecha
-        rm = f1[85:95, 140:180].mean() / max(f0[85:95, 140:180].mean(), 1e-3)
+        fvg, _ = dibujar('fxv', 2, profile='Anamorfico', strength=100, max_radius=5, vignette=2, ca_lateral=0, flare=0, breathing=0)
+        rc = fvg[158:178, 298:318].mean() / max(f0[158:178, 298:318].mean(), 1e-3)   # esquina de abajo a la derecha
+        rm = fvg[85:95, 140:180].mean() / max(f0[85:95, 140:180].mean(), 1e-3)
         ok(rc < 0.85 and rm > 0.9, 'vineteo: esquinas mas oscuras (%.2f) y el centro casi igual (%.2f)' % (rc, rm))
         # la luz esta en x 256-261, y 36-41: raya horizontal a su izquierda, no encima ni debajo
-        hz = (f1[36:42, 200:240].mean() - f0[36:42, 200:240].mean())
-        vt = (f1[0:20, 250:268].mean() - f0[0:20, 250:268].mean()) if True else 0
+        hz = (f2[36:42, 200:240].mean() - f0[36:42, 200:240].mean())
+        vt = (f2[0:20, 250:268].mean() - f0[0:20, 250:268].mean())
         ok(hz > 3.0, 'raya anamorfica: la luz se alarga en horizontal (+%.1f)' % hz)
         ok(vt < hz * 0.5, 'raya anamorfica: no en vertical (+%.1f)' % vt)
+        d = (f2[37:41, 125:160] - f0[37:41, 125:160]).mean(axis=(0, 1))
+        ok(d[0] > d[2] * 1.15, 'raya anamorfica calida (streak_tint): mas rojo que azul (%.0f, %.0f)' % (d[0], d[2]))
         # la raya no tiene huecos: a la izquierda de la luz (y fuera de su disco desenfocado) el brillo baja sin saltos
         prof = (f2[38, 120:244] - f0[38, 120:244]).mean(axis=1)
         salto = np.abs(np.diff(prof)).max()
@@ -191,23 +224,40 @@ try:
         # un reflejo grande y muy claro (como el sol en la cabina) no da destellos: debajo de el no cambia
         nb = np.abs(f2[50:60, 20:110] - f0[50:60, 20:110]).mean()
         ok(nb < 8.0, 'un reflejo grande no da destellos (diferencia %.1f)' % nb)
-        # fantasmas: discos en la linea luz-centro (sol en uv 0.81, 0.21), no en la del reflejo grande
-        dg = (f2[132:146, 60:72] - f0[132:146, 60:72]).mean()
-        dr = np.abs(f2[142:156, 245:258] - f0[142:156, 245:258]).mean()
-        ok(dg > 2.0, 'fantasma al otro lado del centro respecto al sol (+%.1f)' % dg)
-        ok(dr < 1.5, 'ningun fantasma del reflejo grande (%.1f)' % dr)
+        # fantasmas: el puesto a mano del perfil esta a -0,7 x la posicion del sol (uv 0.81, 0.21 -> x 91, y 126); lejos de
+        # la linea sol-centro no hay nada
+        fg, _ = dibujar('fxg', 2, profile='Prueba', perfil=('Anamorfico', dict(streak=0, veil=0)), flare=2, **base)
+        if fg is not None:
+            dg = (fg[122:130, 84:98] - f0[122:130, 84:98]).mean()
+            dl = np.abs(fg[160:178, 5:40] - f0[160:178, 5:40]).mean()
+            ds = (fg[20:30, 262:290] - f0[20:30, 262:290]).mean()
+            ok(dg > 10.0, 'fantasma al otro lado del centro respecto al sol (+%.1f)' % dg)
+            ok(dl < 1.0, 'lejos de la linea sol-centro no hay fantasmas (%.1f)' % dl)
+            ok(ds > 5.0, 'fantasmas del esquema optico junto al sol (+%.1f)' % ds)
         # los fantasmas van con el sol de DCS (gSunDirV): con el sol en una zona oscura no hay fantasmas
-        f3, _ = dibujar('fx3', 2, sol=(0.2, 0.85), profile='Anamorfico', strength=100, max_radius=5, vignette=0, ca_lateral=0,
-                        flare=2, breathing=0)
+        f3, _ = dibujar('fx3', 2, sol=(0.2, 0.85), profile='Prueba', perfil=('Anamorfico', dict(streak=0, veil=0)), flare=2, **base)
         if f3 is not None:
-            d3 = np.abs(f3[132:146, 60:72] - f0[132:146, 60:72]).mean()
+            d3 = np.abs(f3[122:130, 84:98] - f0[122:130, 84:98]).mean()
             ok(d3 < 1.0, 'fantasmas desde la direccion del sol de DCS: sol tapado / fuera de la luz, sin fantasmas (%.1f)' % d3)
+        # velo: resplandor alrededor del sol y negros levantados en toda la imagen
+        fv, _ = dibujar('fxve', 2, profile='Prueba', perfil=('Anamorfico', dict(streak=0, ghosts=0)), flare=2, **base)
+        if fv is not None:
+            lejos, cerca = (fv - f0)[140:175, 20:300].mean(), (fv - f0)[60:70, 225:235].mean()
+            ok(lejos > 2.0 and cerca > 2.0 * lejos, 'velo: negros levantados (+%.1f) y resplandor junto al sol (+%.1f)' % (lejos, cerca))
+        # estrella de difraccion: 6 laminas rectas dan 6 puntas (una hacia abajo desde el sol); entre dos puntas, nada
+        pe = ('Moderno', dict(ghosts=0, veil=0, blades=6, roundness=0, open_round=0, star=2))
+        ft, _ = dibujar('fxs', 2, profile='Prueba', perfil=pe, flare=2, **base)
+        fm, _ = dibujar('fxm', 2, profile='Prueba', perfil=pe, flare=0, **base)
+        if ft is not None and fm is not None:
+            pu, la = (ft - fm)[60:85, 257:261].mean(), np.abs(ft - fm)[60:85, 238:246].mean()
+            ok(pu > 8.0 and la < 0.15 * pu, 'estrella de difraccion: punta bajo el sol (+%.1f) y nada entre puntas (%.1f)' % (pu, la))
 
         def ancho(img):
             row = img[90]
             blue = np.nonzero(row[:, 2] > row[:, 0] * 1.4 + 10)[0]
             return (blue.max() - blue.min()) if len(blue) else 0
-        w0, w1 = ancho(f0), ancho(f1)
+        fb, _ = dibujar('fxb', 2, profile='Anamorfico', strength=100, max_radius=5, vignette=0, ca_lateral=0, flare=0, breathing=2)
+        w0, w1 = ancho(f0), ancho(fb if fb is not None else f0)
         ok(w1 >= w0 + 2, 'respiracion de foco: el avion enfocado de cerca se ve mas grande (%d -> %d px)' % (w0, w1))
         try:
             from PIL import Image

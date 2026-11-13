@@ -14,8 +14,7 @@
 #include <string.h>
 #include <math.h>
 
-#define W 320
-#define H 180
+static int W = 320, H = 180;	/* LENSDOF_PRUEBA_W / _H las cambian (imagenes grandes para mirarlas) */
 #define NEAR_M 1.0f
 #define FAR_M 20000.0f
 #define AVION_M 30.0f
@@ -73,6 +72,9 @@ static void inv4(const float *m, float *o) {
 int main(int argc, char **argv) {
 	if (argc < 4) { printf("uso: prueba_d3d <carpeta LensDOF> <MSAA> <salida.raw>\n"); return 2; }
 	int ms = atoi(argv[2]);
+	if (getenv("LENSDOF_PRUEBA_W")) W = atoi(getenv("LENSDOF_PRUEBA_W"));
+	if (getenv("LENSDOF_PRUEBA_H")) H = atoi(getenv("LENSDOF_PRUEBA_H"));
+	int luces = getenv("LENSDOF_ESCENA") && !strcmp(getenv("LENSDOF_ESCENA"), "luces");
 	double secs = argc > 4 ? atof(argv[4]) : 1.5;
 	HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
 	pCompile = dc ? (PFN_Compile)(void *)GetProcAddress(dc, "D3DCompile") : NULL;
@@ -167,7 +169,7 @@ int main(int argc, char **argv) {
 		ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		ID3D11DeviceContext_VSSetShader(c, vs, NULL, 0); ID3D11DeviceContext_PSSetShader(c, psSc, NULL, 0);
 		ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &sceneCb);
-		float s1[8] = { 0, 0, 1, 1, depthOf(FONDO_M), 1.0f, 0.8f, 0.6f };
+		float s1[8] = { 0, 0, 1, 1, depthOf(FONDO_M), luces ? 0.05f : 1.0f, luces ? 0.06f : 0.8f, luces ? 0.08f : 0.6f };
 		ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, s1, 0, 0);
 		ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 0);
 		ID3D11DeviceContext_Draw(c, 3, 0);
@@ -176,11 +178,26 @@ int main(int argc, char **argv) {
 		ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 1 << 3);
 		/* LENSDOF_PARPADEO=1: el avion desaparece 0,3 s de cada 0,5 s (como tapado por el humo): prueba del autofoco estable */
 		if (!getenv("LENSDOF_PARPADEO") || (GetTickCount64() - t0) % 500 >= 300) ID3D11DeviceContext_Draw(c, 3, 0);
+		if (luces) {
+			/* LENSDOF_ESCENA=luces: fondo oscuro con luces puntuales repartidas por la imagen (bokeh de luces) */
+			unsigned rnd = 12345u;
+			for (int q = 0; q < 40; ++q) {
+				rnd = rnd * 1664525u + 1013904223u; float u = (float)((rnd >> 8) & 0xFFFF) / 65535.0f;
+				rnd = rnd * 1664525u + 1013904223u; float v = (float)((rnd >> 8) & 0xFFFF) / 65535.0f;
+				rnd = rnd * 1664525u + 1013904223u; float l = 6.0f + 30.0f * (float)((rnd >> 8) & 0xFF) / 255.0f;
+				float sq[8] = { u, v, u + 2.0f / W, v + 2.0f / H, depthOf(FONDO_M), l, l * 0.85f, l * 0.6f };
+				ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, sq, 0, 0);
+				ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 0);
+				ID3D11DeviceContext_Draw(c, 3, 0);
+			}
+		}
 		/* reflejo grande y muy claro arriba a la izquierda (como el sol en la cabina): no debe dar destellos */
+		if (!luces) {
 		float s4[8] = { 0.05f, 0.05f, 0.35f, 0.25f, depthOf(FONDO_M), 40.0f, 40.0f, 40.0f };
 		ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, s4, 0, 0);
 		ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 0);
 		ID3D11DeviceContext_Draw(c, 3, 0);
+		}
 		/* una luz fuerte lejana arriba a la derecha (para los destellos) */
 		float s3[8] = { 0.80f, 0.20f, 0.815f, 0.227f, depthOf(FONDO_M), 60.0f, 55.0f, 45.0f };
 		ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, s3, 0, 0);

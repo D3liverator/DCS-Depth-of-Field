@@ -85,11 +85,11 @@ pf = re.sub(r'[;#].*', '', prof)
 secciones = re.findall(r'^\s*\[([^\]]+)\]', pf, re.M)
 claves_prof_c = set(re.findall(r'!strcmp\(key, "(\w+)"\)\) cur->', src))
 claves_prof = set(re.findall(r'^\s*(\w+)\s*=', pf, re.M))
-ok(len(secciones) >= 6 and len(secciones) == len(set(s.lower() for s in secciones)), 'perfiles con nombres unicos: %s' % secciones)
+ok(len(secciones) >= 5 and len(secciones) == len(set(s.lower() for s in secciones)), 'perfiles con nombres unicos: %s' % secciones)
 ok(claves_prof <= claves_prof_c, 'claves de los perfiles conocidas por la DLL (%s)' % sorted(claves_prof - claves_prof_c))
 m = re.search(r'^profile\s*=\s*([^;\r\n]*?)\s*(;|$)', cfg, re.M)
 ok(m is not None and m.group(1).lower() in [x.lower() for x in secciones], 'el perfil de LensDOF.cfg existe (%s)' % (m and m.group(1)))
-for n in ('Helios 44-2', 'Jupiter-9', 'Trioplan 100'):
+for n in ('Moderno', 'Helios 44-2', 'Biotar 75', 'Trioplan 100', 'Anamorfico'):
     ok(n in secciones, 'perfil ' + n)
 
 # shaders: puntos de entrada que la DLL compila = los del hlsl

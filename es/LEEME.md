@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.7.0
+# DCS-Depth-of-Field v0.8.0
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -103,12 +103,11 @@ FOV, el número f y las distancias. Vienen estos (en `Scripts\LensDOF\LensDOF_pe
 
 | Perfil | Apertura máx. | Carácter |
 |---|---|---|
-| Moderno | f/1.4 | Discos limpios y redondos (9 láminas) |
-| Helios 44-2 | f/2 | Remolino: ojo de gato hacia los bordes y curvatura de campo; algo de halo |
-| Jupiter-9 | f/2 | Bokeh cremoso (15 láminas) y halo suave a plena apertura |
-| Trioplan 100 | f/2.8 | «Pompas de jabón»: discos con el borde muy marcado |
-| Anamorfico | f/2 | Discos ovalados en vertical |
-| Hexagonal | f/2.8 | Diafragma de 6 láminas rectas |
+| Moderno | f/1.4 | 50 mm actual con multicapa: discos limpios y redondos, fantasmas tenues, poco velo |
+| Helios 44-2 | f/2 | 58 mm soviético: remolino (discos ovalados que giran alrededor del centro), borde suave, velo cálido |
+| Biotar 75 | f/1.5 | Carl Zeiss Jena 75 mm: más remolino que el Helios, discos con contorno, halo en las luces y viñeteo fuerte |
+| Trioplan 100 | f/2.8 | Triplete sin tratar: «pompas de jabón», discos con un aro fino y cálido en el borde |
+| Anamorfico | f/2 | Discos ovalados en vertical, raya horizontal cálida, fantasma «cometa» y mucho velo |
 
 Se elige con `profile` en `LensDOF.cfg` o con Ctrl+Mayús+F9 durante el juego. El número f nunca baja de la apertura
 máxima del perfil (`fnumber = 0` = plena apertura). Al cerrar el diafragma el carácter se suaviza como en la lente de
@@ -122,17 +121,31 @@ Puedes cambiar los perfiles o añadir los tuyos (hasta 32) con estas claves:
 | `blades`, `rotation`, `roundness` | Láminas del diafragma (0 = círculo), giro en grados y redondez (0 = lados rectos, 1 = círculo) |
 | `open_round` | 1 = a plena apertura es redondo y las láminas se ven al cerrar un paso |
 | `squeeze` | Anamórfico: más de 1 = discos ovalados en vertical |
-| `rim_front`, `rim_back` | Borde brillante de los discos delante / detrás del enfoque (pompa de jabón) |
+| `rim_front`, `rim_back` | Borde de los discos delante / detrás del enfoque: más de 0 brillante (pompa de jabón), menos de 0 blando |
+| `rim_width` | Ancho de ese borde (fracción del radio): 0,4 ancho y suave; 0,05 un aro fino |
+| `core_front`, `core_back` | Centro del disco más brillante (más de 0) o más oscuro (menos de 0) |
 | `cateye` | Ojo de gato hacia los bordes de la imagen (0 a 0,9) |
+| `swirl` | Remolino: hacia los bordes los discos se estrechan en la dirección radial (0 a 0,9; 0,4 = al 60 % de ancho) |
 | `field` | Curvatura de campo: más de 0 = las esquinas enfocan más lejos |
-| `ca` | Aberración cromática del bokeh: bordes verdes detrás y magenta delante (0 a 0,5) |
+| `ca` | Color en el borde de los discos: más de 0 = verde detrás y magenta delante; menos de 0 = cálido detrás y azulado delante (tripletes) |
 | `highlight` | Realce de las luces fuertes dentro del bokeh |
 | `glow` | Halo suave sobre lo enfocado a plena apertura (0 a 1) |
 | `vignette` | Viñeteo a plena apertura (0 a 1) |
 | `ca_lat` | Aberración cromática lateral: separación de rojo y azul en las esquinas (fracción del ancho, 0 a 0,02) |
-| `streak`, `streak_len` | Raya horizontal de las luces fuertes (anamórfico) y su largo (fracción del ancho) |
-| `ghosts` | Fantasmas de las luces fuertes |
 | `breathing` | Respiración de foco: % que se amplía la imagen al enfocar cerca (negativo = se aleja) |
+| `optics` | Esquema óptico del que salen los fantasmas: 0 ninguno, 1 doble Gauss, 2 triplete de Cooke, 3 doble Gauss con adaptador anamórfico |
+| `coating` | Tratamiento antirreflejos: 0 sin tratar, 1 una capa (ámbar y púrpura), 2 multicapa (tenues, verdes y magenta) |
+| `focal` | Distancia focal en mm (tamaño de los fantasmas) |
+| `ghosts` | Intensidad de los fantasmas |
+| `ghost_a_gain`, `ghost_a_pos`, `ghost_a_size`, `ghost_a_tint` (y `ghost_b_…`) | Dos fantasmas puestos a mano: intensidad, sitio (1 = sobre el sol, −1 = enfrente), radio (fracción del ancho) y color (0 crema, 0,5 blanco, 1 violeta) |
+| `veil` | Velo: resplandor alrededor del sol y negros levantados |
+| `star` | Estrella de difracción (una punta por cada lado recto del diafragma; crece al cerrarlo) |
+| `streak`, `streak_len`, `streak_tint` | Raya horizontal de las luces fuertes, su largo (fracción del ancho) y su color (0 azul, 1 cálido) |
+
+Las **luces puntuales** desenfocadas (reflejos del sol en el metal, luces de navegación, focos) se dibujan una a una
+con el disco de la lente: es lo que da las «burbujas» del Trioplan o los óvalos del remolino. Si notas que baja el
+rendimiento en escenas con muchas luces, apágalo con `bokeh_sprites = 0` en `LensDOF.cfg` (el desenfoque sigue igual,
+pero las luces salen menos definidas).
 
 ### Efectos de lente
 
@@ -141,10 +154,16 @@ Además del desenfoque, cada perfil trae los efectos de su lente sobre toda la i
 - **Viñeteo:** las esquinas, más oscuras. Baja al cerrar el diafragma, como en una lente de verdad.
 - **Aberración cromática lateral:** el rojo y el azul se separan un poco hacia las esquinas.
 - **Destellos del sol:**
-  - *fantasmas*: discos limpios con la forma del diafragma del perfil (ovalados en el Anamorfico, con láminas en
-    el Hexagonal). Salen en la línea que une el sol con el centro de la imagen, con la posición del sol que da DCS,
-    así que se mueven suaves con la cámara. Se apagan si el sol queda tapado o sale de la imagen;
-  - en el perfil Anamorfico, una **raya horizontal** azulada.
+  - *fantasmas*: se calculan desde el **esquema óptico** de la lente (`optics`). Cada par de superficies de cristal
+    refleja un poco de luz y da un fantasma, con su sitio, su tamaño y el color de su tratamiento antirreflejos
+    (`coating`). Tienen la forma del diafragma, crecen al abrirlo y se recortan cuando la luz entra muy de lado. Van
+    con la posición del sol que da DCS, así que se mueven suaves con la cámara, y se apagan si el sol queda tapado o
+    sale de la imagen. Los muy grandes se ven como manchas blandas. Además, un perfil puede llevar dos fantasmas
+    puestos a mano (el «cometa» del Anamorfico);
+  - *velo*: resplandor alrededor del sol y negros algo levantados (mucho en las lentes antiguas, poco en el Moderno);
+  - *estrella de difracción*: puntas alrededor del sol cuando el diafragma tiene lados rectos (al cerrarlo); una por
+    lámina si son pares y el doble si son impares;
+  - en el perfil Anamorfico, una **raya horizontal** cálida.
 
   Solo dan destellos las luces pequeñas que son mucho más brillantes que la media de la imagen y que su entorno: el
   sol y sus reflejos pequeños. El cielo junto al sol, las nubes o un reflejo grande en la cabina no los dan.
@@ -192,6 +211,7 @@ pulsar Ctrl+Mayús+F10.
 | `strength` | 1.0 | Multiplicador artístico del desenfoque (1 = lente real) |
 | `max_radius` | 5.0 | Radio máximo del desenfoque, en % del ancho de la imagen (hasta 10) |
 | `samples` | 64 | Muestras del bokeh (calidad / coste); con discos grandes se usan hasta el triple |
+| `bokeh_sprites` | 1 | Cada luz puntual desenfocada se dibuja con el disco de la lente; 0 = apagado (si baja el rendimiento) |
 | `bokeh_lights` | 1 | Más bokeh en las luces pequeñas (reflejos del sol en el metal, luces de navegación); 0 = apagado |
 | `focus_mode` | 1 | 0 = centro; 1 = modelo más próximo al centro; 2 = modelo más cercano a la cámara |
 | `focus_area` | 0.6 | Alto de la zona donde se buscan modelos (fracción del alto de la imagen) |

@@ -87,9 +87,9 @@ out.nombre = P.list[P.list.length - 1].name;
 const pv = {};
 N.parseProfiles(perf).list.forEach(p => { const o = {}; p.lines.forEach(l => { if (l.k) o[l.k] = parseFloat(l.raw); }); pv[p.name] = o; });
 out.params = D.casos.map(([n, f]) => {
-  const d = Object.assign({fopen:1.4,blades:9,rotation:0,roundness:1,open_round:1,squeeze:1,rim_front:0,rim_back:0,cateye:0,field:0,ca:0,highlight:0,glow:0,vignette:0,ca_lat:0,ghosts:0,streak:0,streak_len:0.3,breathing:0}, pv[n]);
+  const d = Object.assign({fopen:1.4,blades:9,rotation:0,roundness:1,open_round:1,squeeze:1,rim_front:0,rim_back:0,cateye:0,field:0,ca:0,highlight:0,glow:0,vignette:0,ca_lat:0,ghosts:0,streak:0,streak_len:0.3,breathing:0,swirl:0,rim_width:0.4,core_back:0,core_front:0,optics:0,coating:2,focal:50,veil:0,star:0,streak_tint:0,ghost_a_pos:0,ghost_a_size:0,ghost_a_gain:0,ghost_a_tint:0,ghost_b_pos:0,ghost_b_size:0,ghost_b_gain:0,ghost_b_tint:0}, pv[n]);
   const L = N.lensParams(d, f);
-  return [L, D.pts.map(q => N.shapeR(q[0], q[1], q[2], q[3], L))];
+  return [L, D.pts.map(q => N.shapeR(q[0], q[1], q[2], q[3], L)), N.ghostsOf(L).map(g => [g.k, g.radius, g.clipK, g.clipR])];
 });
 out.fmt = [N.fmt(2.80000001, 0.1), N.fmt(0.0005, 0.0001), N.fmt(64, 8), N.fmt(-0.0, 0.1), N.fmt(1, 0.05)];
 console.log(JSON.stringify(out));
@@ -113,15 +113,15 @@ console.log(JSON.stringify(out));
         p2 = os.path.join(T, 'LensDOF_perfiles.cfg')
         open(p2, 'w', newline='').write(pc)
         P2 = B.perfiles(p2)
-        ok(P2['Helios 44-2']['cateye'] == 0.6 and P2['Helios 44-2']['streak'] == 0.5 and P2['Helios 44-2']['field'] == 0.35,
+        ok(P2['Helios 44-2']['cateye'] == 0.6 and P2['Helios 44-2']['streak'] == 0.5 and P2['Helios 44-2']['field'] == 0.4,
            'el perfil cambiado se lee bien (cateye, streak y lo demas igual)')
         ok(P2.get('Nuevo nandu x', {}).get('blades') == 7 and P2['Nuevo nandu x']['fopen'] == 1.8, 'el perfil nuevo se lee bien')
         ok('; Helios con mas remolino' in pc, 'descripcion del perfil (sin acentos)')
         dif = 0.0
         pdif = 0.0
-        for (n, f), (L, rs) in zip(casos, o['params']):
+        for (n, f), (L, rs, gs) in zip(casos, o['params']):
             Lp = B.params(prof[n], f)
-            for k in ('f', 'round', 'rimF', 'rimB', 'cat', 'ca', 'glow'):
+            for k in ('f', 'round', 'rimF', 'rimB', 'cat', 'ca', 'glow', 'swirl', 'rimW', 'coreB', 'coreF'):
                 pdif = max(pdif, abs(Lp[k] - L[k]))
             Lq = dict(Lp)
             for (dx, dy, sx, sy), rv in zip(pts, rs):
@@ -164,7 +164,7 @@ else:
             ok(d.value.suggested_filename == 'LensDOF.cfg' and re.search(r'(?m)^fnumber\s*=\s*2\.8', txt)
                and re.search(r'(?m)^profile\s*=\s*Trioplan 100', txt), 'descarga LensDOF.cfg con los cambios')
             pg.click('#tabPf')
-            ok(pg.locator('#plist button').count() >= 6, 'pestaña Perfiles con la lista')
+            ok(pg.locator('#plist button').count() >= 5, 'pestaña Perfiles con la lista')
             pg.click('#plist button:has-text("Helios 44-2")')
             pg.fill('.row[data-k=cateye] input[type=number]', '0.8')
             pg.dispatch_event('.row[data-k=cateye] input[type=number]', 'change')

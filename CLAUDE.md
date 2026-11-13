@@ -52,7 +52,7 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   negra), resuelve el HDR, y lanza `CS_Focus` → `CS_Down` → `CS_Pre` (+ `GenerateMips`) → `CS_TileMax` →
   `CS_TileDilate` → `CS_Bokeh` → `CS_Filter` → (destellos: `CS_GBlur` ×2 entorno → `CS_Bright` → `CS_SunReduce` →
   `CS_Streak` ×3) → `PS_Composite` (que descarta lo enfocado para no tocar las muestras MSAA de DCS). Guarda y restaura
-  las ranuras t0-t11 y u0-u5 (`SB_SRV`, `SB_UAV`). Datos de la vista: cbuffer `cPerView` en b7 (copia de
+  las ranuras t0-t14 y u0-u5 (`SB_SRV`, `SB_UAV`). Datos de la vista: cbuffer `cPerView` en b7 (copia de
   `context.hlsl`; `gNearFarFovZoom.z` = FOV horizontal en rad).
 - Desenfoque en dos capas (v0.6), a media resolución: `CS_Pre` escribe tres capas premultiplicadas (detrás del enfoque,
   delante y «todo lo que no está delante») como nivel 0 de tres pirámides (`g_pyr`, `GenerateMips`). El **fondo** recoge
@@ -75,8 +75,8 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   media resolución). Raya en tres pasadas (1, 9, 81 px) con pesos en tienda, sin ondas. Fantasmas (v0.5.3): no salen
   de la imagen. Su posición es la del sol proyectado con `gSunDirV` (cPerView; ejes de cámara, z hacia delante, como
   `PostEffects\lensGhosts.hlsl` de DCS); `CS_SunReduce` suma la luz fuerte a menos del 6 % del ancho del sol (brillo y
-  color, suavizados 0,12 s, `uState[12..19]`). Sin `gSunDirV` válido, el centro de las luces fuertes. `ghostsAt()`
-  dibuja 5 discos con la forma del diafragma (`shapeR` sin ojo de gato) en la línea sol-centro.
+  color, suavizados 0,12 s, `uState[12..19]`). Sin `gSunDirV` válido, el centro de las luces fuertes. `flareAt()`
+  dibuja los fantasmas del cbuffer b1 (forma del diafragma, `irisR`) en la línea sol-centro.
 - Stencil de DCS (`common/stencil.hlsl`): bits 3-5 = tipo de superficie (1 = modelo, 5 = cabina, 7 = vacío); vista
   `X32_TYPELESS_G8X24_UINT`.
 - Estado en la GPU (`uState`, búfer tipado R32_FLOAT de 32 valores: leer un UAV tipado en D3D11 solo está garantizado
@@ -89,6 +89,16 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   que parpadea (`LENSDOF_PARPADEO=1` en `prueba_d3d`).
 - Más bokeh en las luces (v0.7, `CS_Pre`, `lLights` = `bokeh_lights`): un punto mucho más claro que su anillo a 3 px y
   que la media de la imagen se multiplica en las capas desenfocadas (no en lo enfocado). Copiado en el simulador.
+- Luces con su disco (v0.8, `bokeh_sprites`): `CS_SprPick` elige por cada mosaico de 8×8 (media resolución) el punto
+  desenfocado más «puntual» (`pointness`) y guarda su energía (exceso de 3×3) y su CoC en `g_sprT` (t12, t13);
+  `VS_Spr` / `PS_Spr` dibujan un cuadrado por mosaico (instancias, mezcla aditiva) en `g_spr` (t14 en la composición) con
+  `shapeR`, `discW` y `caScale`; `CS_Pre` quita esas luces de las capas. No está en el simulador (sí `discW`, `caScale` y
+  el remolino de `shapeR`).
+- Destellos desde la óptica (v0.8): `opticsGhosts()` recorre el esquema (`OPT_DG`, `OPT_TR`, `OPT_AN`; matrices 2×2 de
+  rayos, Lee y Eisemann 2013) y `ghostsOf()` añade los dos puestos a mano y se queda con 16; `reflectance()` da el color
+  según `coating`. Van en el cbuffer b1 (`FlareParams`, 136 floats) y los dibuja `flareAt()` con el velo y la estrella.
+  El configurador lleva una copia en JS (`ghostsOf`, `OPT`): **si cambia una, cambiar la otra**. La ganancia de los
+  fantasmas (raíz de la física, atenuando los grandes) está sin calibrar con DCS.
 - Transiciones (v0.7): `animStart` / `animTick` (lista `g_anim`) llevan un ajuste numérico a su valor en `s` segundos
   (`fnumber` en escala logarítmica); `profileTo(i, s)` mezcla dos perfiles (`g_profFrom`, `blendT`): `profParams` y
   `fxParams` interpolan, las láminas cambian a mitad de camino y la redondez sube a 1 en el centro. `setKey()` = todas

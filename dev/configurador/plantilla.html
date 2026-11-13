@@ -273,7 +273,99 @@ var NUC = (function () {
       rimF: pv.rim_front * rimK, rimB: pv.rim_back * rimK, cat: pv.cateye * clamp(1 - st / 2.5, 0, 1), field: pv.field,
       ca: pv.ca * clamp(1 - st / 3, 0, 1), high: pv.highlight, glow: pv.glow * clamp(1 - st / 1.5, 0, 1),
       vig: pv.vignette * clamp(1 - st / 3, 0, 1), caLat: pv.ca_lat, ghosts: pv.ghosts, streak: pv.streak, streakLen: pv.streak_len,
-      breath: pv.breathing };
+      breath: pv.breathing,
+      swirl: clamp(pv.swirl, 0, 0.9) * clamp(1 - st / 2.5, 0, 1), rimW: clamp(pv.rim_width, 0.02, 1),
+      coreB: pv.core_back * rimK, coreF: pv.core_front * rimK,
+      optics: Math.round(pv.optics), coating: Math.round(pv.coating), focal: pv.focal, veil: pv.veil, streakTint: clamp(pv.streak_tint, 0, 1),
+      star: pv.blades >= 3 ? pv.star * clamp(1 - (pv.roundness + (1 - pv.roundness) * pv.open_round * sat1) + 0.15 * st, 0, 1.5) : 0,
+      starLen: 0.05 * (1 + 0.5 * st),
+      ghostA: [pv.ghost_a_pos, pv.ghost_a_size, pv.ghost_a_gain, pv.ghost_a_tint],
+      ghostB: [pv.ghost_b_pos, pv.ghost_b_size, pv.ghost_b_gain, pv.ghost_b_tint] };
+  }
+  function sm01(a, b, x) { var t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+  // copia de discW() del hlsl: reparto de la luz dentro del disco
+  function discW(x, rim, core, wd) {
+    var w = rim >= 0 ? 1 + rim * 2 * sm01(1 - wd, 1, x) : 1 + rim * sm01(1 - Math.max(wd, 0.5), 1, x);
+    return Math.max(w + core * (1 - x * x), 0.02);
+  }
+  // copia de caScale() del hlsl
+  function caScale(ca, back) {
+    var v = ca >= 0 ? [-1, 1, -1] : [1, 0.25, -1], k = Math.abs(ca) * (back ? 1 : -1);
+    return [1 + k * v[0], 1 + k * v[1], 1 + k * v[2]];
+  }
+  // copia de irisR() del hlsl: el diafragma solo (para los fantasmas)
+  function irisR(dx, dy, L) {
+    if (L.blades < 3) return 1;
+    var seg = 2 * Math.PI / L.blades, th = Math.atan2(dy, dx) - L.rot;
+    var m = th - seg * Math.floor(th / seg) - seg * 0.5, poly = Math.cos(seg * 0.5) / Math.cos(m);
+    return poly + (1 - poly) * L.round;
+  }
+  // copia de ghostsOf() de lensdof.c: fantasmas desde el esquema optico (matrices de transferencia de rayos)
+  var OPT = {
+    1: [[29.475,3.76,1.67,25.2],[84.83,0.12,1,25.2],[19.275,4.025,1.67,23],[40.77,3.275,1.699,23],[12.75,5.705,1,18],[0,4.5,0,17.1],[-14.495,1.18,1.603,17],[40.77,6.065,1.658,20],[-20.385,0.19,1,20],[437.065,3.22,1.717,20],[-39.73,0,1,20]],
+    2: [[40.1,6.0,1.617,17],[-537.0,10.0,1,17],[0,0.0,0,12],[-47.0,1.0,1.6205,12],[40.0,10.8,1,12],[234.5,6.0,1.617,15],[-37.9,0,1,15]] };
+  OPT[3] = [[0,4.0,1.52,30],[900.0,6.0,1,30],[-700.0,3.0,1.52,28],[0,5.0,1,28]].concat(OPT[1]);
+  function mm(x, y) { return [x[0]*y[0]+x[1]*y[2], x[0]*y[1]+x[1]*y[3], x[2]*y[0]+x[3]*y[2], x[2]*y[1]+x[3]*y[3]]; }
+  function mT(d) { return [1, d, 0, 1]; }
+  function mR(n1, n2, R) { return [1, 0, R === 0 ? 0 : (n1 - n2) / (n2 * R), n1 / n2]; }
+  function mL(R) { return [1, 0, R === 0 ? 0 : 2 / R, 1]; }
+  function reflectance(n0, n1, coating, lam, k) {
+    var r = (n0 - n1) / (n0 + n1), R0 = r * r;
+    if ((n0 > 1.01 && n1 > 1.01) || coating <= 0) return R0;
+    var ns = Math.max(n0, n1);
+    if (coating === 1) {
+      var nc = 1.38, l0 = 470 + 45 * (k % 4), r1 = (1 - nc) / (1 + nc), r2 = (nc - ns) / (nc + ns), c2 = Math.cos(Math.PI * l0 / lam);
+      return (r1 * r1 + r2 * r2 + 2 * r1 * r2 * c2) / (1 + r1 * r1 * r2 * r2 + 2 * r1 * r2 * c2);
+    }
+    var x = (lam - (520 + 20 * (k % 3))) / 150;
+    return 0.0015 + 0.006 * x * x;
+  }
+  function ghostsOf(L) {
+    var S = OPT[L.optics], man = [];
+    [L.ghostA, L.ghostB].forEach(function (q) {
+      if (!q || !(q[2] > 1e-4) || !(q[1] > 1e-4)) return;
+      var t = clamp(q[3], 0, 1), C0 = [1, 0.85, 0.6], C1 = [1, 1, 1], C2 = [0.65, 0.45, 1];
+      man.push({ k: q[0], radius: clamp(q[1], 0.003, 1), clipK: q[0], clipR: 10, strength: q[2],
+        col: [0, 1, 2].map(function (c) { return q[2] * (t < 0.5 ? C0[c] + (C1[c] - C0[c]) * t * 2 : C1[c] + (C2[c] - C1[c]) * (t * 2 - 1)); }) });
+    });
+    if (!S) return man;
+    var n = S.length, n0 = [], n1 = [], stop = -1, np = 1, k, i, j, c;
+    for (k = 0; k < n; k++) { n0[k] = np; if (S[k][2] === 0) { stop = k; n1[k] = np; } else n1[k] = S[k][2]; np = n1[k]; }
+    var M = [1, 0, 0, 1], Ma0 = M;
+    for (k = 0; k < n; k++) { if (k === stop) Ma0 = M; if (k !== stop) M = mm(mR(n0[k], n1[k], S[k][0]), M); M = mm(mT(S[k][1]), M); }
+    var bfd = -M[0] / M[2], f = -1 / M[2], sc = (L.focal > 1 ? L.focal : 50) / f, N = L.f > 0.5 ? L.f : 2;
+    var ha = Math.abs(Ma0[0]) * f / (2 * N), he = S[0][3], W = 36, LAM = [640, 540, 460], all = [];
+    for (i = 0; i < n; i++) {
+      if (i === stop) continue;
+      for (j = 0; j < i; j++) {
+        if (j === stop || (j < stop && stop < i)) continue;
+        var G = [1, 0, 0, 1], Ma = Ma0, haveA = (i > stop && j > stop);
+        for (k = 0; k < i; k++) { if (k !== stop) G = mm(mR(n0[k], n1[k], S[k][0]), G); G = mm(mT(S[k][1]), G); }
+        G = mm(mL(S[i][0]), G);
+        for (k = i - 1; k > j; k--) { G = mm(mT(S[k][1]), G); if (k !== stop) G = mm(mR(n1[k], n0[k], -S[k][0]), G); }
+        G = mm(mT(S[j][1]), G);
+        G = mm(mL(-S[j][0]), G);
+        for (k = j + 1; k < n; k++) { G = mm(mT(S[k - 1][1]), G); if (k === stop && !haveA) { Ma = G; haveA = true; } if (k !== stop) G = mm(mR(n0[k], n1[k], S[k][0]), G); }
+        G = mm(mT(bfd), G);
+        if (!haveA || Math.abs(Ma[0]) < 1e-6) continue;
+        var g = { k: (G[1] - G[0] * Ma[1] / Ma[0]) / f, radius: Math.max(Math.abs(G[0] / Ma[0]) * ha * sc / W, 0.003), clipK: G[1] / f, clipR: Math.abs(G[0]) * he * sc / W, col: [] };
+        var rr = Math.max(Math.min(g.radius, g.clipR), 0.003);
+        for (c = 0; c < 3; c++)
+          g.col[c] = reflectance(n0[i], n1[i], L.coating, LAM[c], i) * reflectance(n0[j], n1[j], L.coating, LAM[c], j) / (0.04 * 0.04)
+            * (0.02 * 0.02) / (rr * rr) * (g.radius < g.clipR ? 1 : (g.clipR * g.clipR) / (g.radius * g.radius));
+        g.strength = g.col[0] * 0.3 + g.col[1] * 0.6 + g.col[2] * 0.1;
+        if (Math.abs(g.k) > 6 || g.strength < 1e-9) continue;
+        all.push(g);
+      }
+    }
+    all.sort(function (a, b) { return b.strength - a.strength; });
+    all = all.slice(0, 16 - man.length);
+    all.forEach(function (g) {
+      var st = Math.max(g.strength, 1e-9), rb = g.radius / 0.15, gk = 5 / Math.sqrt(st) / (1 + rb * rb);
+      gk /= 1 + st * gk / 2;
+      g.col = g.col.map(function (v) { return v * gk; });
+    });
+    return man.concat(all);
   }
   // copia de shapeR() del hlsl: radio relativo del disco en la direccion (dx, dy), luz en la posicion (spx, spy)
   function shapeR(dx, dy, spx, spy, L) {
@@ -285,6 +377,12 @@ var NUC = (function () {
       r = poly + (1 - poly) * L.round;
     }
     r = r / Math.max(le, 1);
+    var rho = Math.sqrt(spx * spx + spy * spy);
+    if (L.swirl > 0 && rho > 1e-4) {
+      var ux = spx / rho, uy = spy / rho, ms = 1 - L.swirl * sm01(0.08, 0.5, rho);
+      var dr = (dx * ux + dy * uy) / ms, dt = dx * uy - dy * ux;
+      r = Math.min(r, 1 / Math.sqrt(dr * dr + dt * dt));
+    }
     if (L.cat > 0) {
       var c2x = -spx * L.cat, c2y = -spy * L.cat, b = dx * c2x + dy * c2y, q = b * b - (c2x * c2x + c2y * c2y) + 1;
       r = Math.min(r, Math.max(b + Math.sqrt(Math.max(q, 0)), 0));
@@ -293,7 +391,7 @@ var NUC = (function () {
   }
   return { parseCfg: parseCfg, writeCfg: writeCfg, parseProfiles: parseProfiles, writeProfiles: writeProfiles,
     profGet: profGet, profSet: profSet, profDesc: profDesc, profSetDesc: profSetDesc, asciiName: asciiName, asciiText: asciiText,
-    fmt: fmt, lensParams: lensParams, shapeR: shapeR, clamp: clamp };
+    fmt: fmt, lensParams: lensParams, shapeR: shapeR, clamp: clamp, discW: discW, caScale: caScale, irisR: irisR, ghostsOf: ghostsOf, sm01: sm01 };
 })();
 if (typeof module !== 'undefined') module.exports = NUC;
 </script>
@@ -542,40 +640,51 @@ function drawPrev() {
   lights.forEach(function (l) {
     var s = sp(l.x, l.y), r2 = s[0] * s[0] + s[1] * s[1];
     var R = R0 * Math.max(0.2, 1 - (l.front ? -1 : 1) * L.field * r2 * 0.8);
-    var rim = l.front ? L.rimF : L.rimB, sg = l.front ? [1, -1, 1] : [-1, 1, -1];
-    var Rm = R * (1 + L.ca) + 2, x0 = Math.max(0, Math.floor(l.x - Rm)), x1 = Math.min(W - 1, Math.ceil(l.x + Rm));
+    var rim = l.front ? L.rimF : L.rimB, core = l.front ? L.coreF : L.coreB, cs = NUC.caScale(L.ca, !l.front);
+    var wd = Math.max(L.rimW, 1.5 / Math.max(R, 1));
+    var Rm = R * (1 + Math.abs(L.ca)) + 2, x0 = Math.max(0, Math.floor(l.x - Rm)), x1 = Math.min(W - 1, Math.ceil(l.x + Rm));
     var y0 = Math.max(0, Math.floor(l.y - Rm)), y1 = Math.min(H - 1, Math.ceil(l.y + Rm));
     var e = 1.4 * (1 + L.high) * 900 / (R * R + 30);
     for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
       var dx = x + 0.5 - l.x, dy = y + 0.5 - l.y, r = Math.sqrt(dx * dx + dy * dy);
       var dir = r > 1e-6 ? [dx / r, dy / r] : [1, 0];
-      var Rs = R * NUC.shapeR(dir[0], dir[1], s[0], s[1], L), rn = r / Math.max(Rs, 1e-3);
-      var t = NUC.clamp((rn - 0.6) / 0.4, 0, 1), base = e * (1 + rim * t * t * (3 - 2 * t) * 2);
+      var Rs = R * NUC.shapeR(dir[0], dir[1], s[0], s[1], L);
       var o = (y * W + x) * 3;
-      for (var ch = 0; ch < 3; ch++) acc[o + ch] += NUC.clamp(Rs * (1 + L.ca * sg[ch]) - r + 1, 0, 1) * base * l.c[ch] * 0.12;
+      for (var ch = 0; ch < 3; ch++) {
+        var Rc = Rs * cs[ch];
+        acc[o + ch] += NUC.clamp(Rc - r + 1, 0, 1) * NUC.discW(NUC.clamp(r / Math.max(Rc, 1e-3), 0, 1), rim, core, wd) * e * l.c[ch] * 0.12;
+      }
     }
   });
-  // luz fuerte: raya y fantasmas
-  var bx = W * 0.82, by = H * 0.16;
+  // luz fuerte: raya, estrella, velo y fantasmas (como flareAt del shader)
+  var bx = W * 0.82, by = H * 0.16, tint = [0.45 + 0.55 * L.streakTint, 0.65 + 0.17 * L.streakTint, 1 - 0.42 * L.streakTint];
+  var hasStar = L.star > 1e-4 && L.blades >= 3, seg = hasStar ? 2 * Math.PI / L.blades : 1;
+  var hs = 0.5 * seg * ((L.blades % 2) ? 0.5 : 1);
   for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
-    var o = (y * W + x) * 3, dx = x - bx, dy = y - by;
+    var o = (y * W + x) * 3, dx = x - bx, dy = y - by, rs = Math.sqrt(dx * dx + dy * dy) / W;
     var core = Math.exp(-(dx * dx + dy * dy) / 8) * 6;
     var stk = L.streak * Math.exp(-Math.abs(dx) / (L.streakLen * W * 0.25)) * Math.exp(-(dy * dy) / 2) * 1.2;
-    acc[o] += core + stk * 0.45; acc[o + 1] += core + stk * 0.65; acc[o + 2] += core + stk;
+    var ex = L.veil * (0.5 / (1 + Math.pow(rs / 0.10, 2)) + 0.035) * 0.6;
+    if (hasStar) {
+      var th = Math.atan2(dy, dx) - L.rot - seg * 0.5, dd = th - 2 * hs * Math.round(th / (2 * hs)), perp = rs * Math.abs(Math.sin(dd));
+      ex += Math.exp(-perp * perp / (0.0012 * 0.0012 + 0.0004 * rs)) / (1 + Math.pow(rs / L.starLen, 2)) * Math.exp(-rs / (8 * L.starLen)) * L.star * 0.6;
+    }
+    for (var ch = 0; ch < 3; ch++) acc[o + ch] += core + stk * tint[ch] + ex;
   }
-  // fantasmas: discos con la forma del diafragma en la linea luz-centro (como ghostsAt del shader)
-  var Lg = Object.assign({}, L, { cat: 0 });
-  [[-0.45, 0.022, 0.55, 0.2], [-0.95, 0.045, 0.35, 0.9], [0.35, 0.014, 0.50, 0.5], [-1.55, 0.075, 0.22, 0.7], [-0.20, 0.010, 0.45, 0.0]].forEach(function (g) {
-    var cx = W / 2 + (bx - W / 2) * g[0], cy = H / 2 + (by - H / 2) * g[0], R = g[1] * W;
-    var tint = [1 + (0.70 - 1) * g[3], 0.86, 0.66 + (1 - 0.66) * g[3]];
-    for (var y = Math.max(0, Math.floor(cy - R * 1.3)); y < Math.min(H, cy + R * 1.3); y++)
-      for (var x = Math.max(0, Math.floor(cx - R * 1.3)); x < Math.min(W, cx + R * 1.3); x++) {
-        var dx = x + 0.5 - cx, dy = y + 0.5 - cy, r = Math.sqrt(dx * dx + dy * dy), dir = r > 1e-6 ? [dx / r, dy / r] : [1, 0];
-        var Rs = R * NUC.shapeR(dir[0], dir[1], 0, 0, Lg), soft = 0.18 * Rs, o = (y * W + x) * 3;
-        var rim = 0.55 + 0.45 * NUC.clamp((r - 0.45 * Rs) / (0.55 * Rs), 0, 1);
-        [1.03, 1, 0.97].forEach(function (cs, ch) {
-          var t = NUC.clamp((r - (Rs * cs - soft)) / (2 * soft), 0, 1), v = 1 - t * t * (3 - 2 * t);
-          acc[o + ch] += v * rim * tint[ch] * g[2] * L.ghosts * 0.6;
+  var sq = L.squeeze > 1.01 ? L.squeeze : 1, Lx = bx / W - 0.5, Ly = by / H - 0.5;
+  NUC.ghostsOf(L).forEach(function (g) {
+    var cx = (0.5 + Lx * g.k) * W, cy = (0.5 + Ly * g.k) * H, R = g.radius * W;
+    var qx = (0.5 + Lx * g.clipK) * W, qy = (0.5 + Ly * g.clipK) * H, Rq = g.clipR * W;
+    var big = NUC.clamp((g.radius - 0.08) / 0.3, 0, 1), csf = 0.03 + 0.4 * big;
+    for (var y = Math.max(0, Math.floor(cy - R * 1.6)); y < Math.min(H, cy + R * 1.6); y++)
+      for (var x = Math.max(0, Math.floor(cx - R * 1.6 * sq)); x < Math.min(W, cx + R * 1.6 * sq); x++) {
+        var dx = (x + 0.5 - cx) / sq, dy = y + 0.5 - cy, r = Math.sqrt(dx * dx + dy * dy), dir = r > 1e-6 ? [dx / r, dy / r] : [1, 0];
+        var ex2 = (x + 0.5 - qx) / sq, ey2 = y + 0.5 - qy, rq = Math.sqrt(ex2 * ex2 + ey2 * ey2);
+        var clip = 1 - NUC.sm01(Rq * (1 - csf), Rq * (1 + csf) + 0.001 * W, rq); if (clip <= 0) continue;
+        var Rs = R * NUC.irisR(dir[0], dir[1], L), soft = (0.04 + 0.5 * big) * Rs + 0.0007 * W, o = (y * W + x) * 3;
+        var rim = 0.8 + 0.2 * NUC.sm01(0.6 * Rs, Rs, r);
+        [1.015, 1, 0.985].forEach(function (c2, ch) {
+          acc[o + ch] += (1 - NUC.sm01(Rs * c2 - soft, Rs * c2 + soft, r)) * rim * g.col[ch] * clip * L.ghosts * 0.6;
         });
       }
   });

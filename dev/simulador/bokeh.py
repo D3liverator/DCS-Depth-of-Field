@@ -19,7 +19,7 @@ LENS = os.path.join(ROOT, 'es', 'DCS-Depth-of-Field', 'Scripts', 'LensDOF')
 
 # ----- perfiles (mismo lector y mismos ajustes por diafragma que lensdof.c) -----
 DEF = dict(fopen=1.4, blades=9, rotation=0, roundness=1, open_round=1, squeeze=1, rim_front=0, rim_back=0, cateye=0,
-           field=0, ca=0, highlight=0, glow=0)
+           field=0, ca=0, highlight=0, glow=0, swirl=0, rim_width=0.4, core_back=0, core_front=0)
 
 
 def perfiles(path=os.path.join(LENS, 'LensDOF_perfiles.cfg')):
@@ -46,7 +46,9 @@ def params(p, fnum):
                 rimF=p['rim_front'] * rimK, rimB=p['rim_back'] * rimK,
                 cat=p['cateye'] * min(max(1 - st / 2.5, 0), 1), field=p['field'],
                 ca=p['ca'] * min(max(1 - st / 3, 0), 1), high=p['highlight'],
-                glow=p['glow'] * min(max(1 - st / 1.5, 0), 1))
+                glow=p['glow'] * min(max(1 - st / 1.5, 0), 1),
+                swirl=min(max(p['swirl'], 0), 0.9) * min(max(1 - st / 2.5, 0), 1), rimW=min(max(p['rim_width'], 0.02), 1),
+                coreB=p['core_back'] * rimK, coreF=p['core_front'] * rimK)
 
 
 # ----- shader -----
@@ -71,6 +73,16 @@ def shapeR(dx, dy, spx, spy, L):
         poly = math.cos(seg * 0.5) / np.cos(m)
         r = poly + (1 - poly) * L['round']
     r = r / np.maximum(le, 1.0)
+    rho = np.hypot(spx, spy)
+    if L.get('swirl', 0) > 0:
+        # remolino: el disco se estrecha en la direccion radial hacia los bordes
+        ok = rho > 1e-4
+        ux, uy = np.where(ok, spx / np.maximum(rho, 1e-9), 1.0), np.where(ok, spy / np.maximum(rho, 1e-9), 0.0)
+        t = np.clip((rho - 0.08) / (0.5 - 0.08), 0, 1)
+        m = 1.0 - L['swirl'] * (t * t * (3 - 2 * t))
+        dr = (dx * ux + dy * uy) / m
+        dt = dx * uy - dy * ux
+        r = np.where(ok, np.minimum(r, 1.0 / np.sqrt(dr * dr + dt * dt)), r)
     if L['cat'] > 0:
         c2x, c2y = -spx * L['cat'], -spy * L['cat']
         b = dx * c2x + dy * c2y
@@ -81,6 +93,24 @@ def shapeR(dx, dy, spx, spy, L):
 
 
 TILE = 16        # lado de los mosaicos del primer plano (px de media resolucion)
+
+
+def _sm(a, b, x):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def discW(x, rim, core, wd):
+    """Copia de discW() del hlsl: reparto de la luz dentro del disco (rim y wd pueden ser por pixel)."""
+    e = _sm(1.0 - wd, 1.0, x)
+    w = np.where(rim >= 0, 1.0 + rim * 2.0 * e, 1.0 + rim * _sm(1.0 - np.maximum(wd, 0.5), 1.0, x))
+    return np.maximum(w + core * (1.0 - x * x), 0.02)
+
+
+def caScale(L, back):
+    """Copia de caScale() del hlsl."""
+    v = np.array([-1.0, 1.0, -1.0]) if L['ca'] >= 0 else np.array([1.0, 0.25, -1.0])
+    return 1.0 + abs(L['ca']) * (v if back else -v)
 
 
 def mirror(q, m):
@@ -226,9 +256,10 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
             ce = np.minimum(np.maximum(cqs, 0), c0)            # lo de detras no se desenfoca por encima
             F = lod(farP, (fqx + 0.5) / hw, (fqy + 0.5) / hh, Lf)
             R = ce * R0
-            rimw = 1 + L['rimB'] * sm(0.6, 1.0, r / np.maximum(R, 1e-3)) * 2
-            ca = np.array([-1.0, 1.0, -1.0]) * L['ca']
-            g = np.clip(R[..., None] * (1 + ca) - r[..., None] + 1, 0, 1) * (rimw / np.maximum(ce * ce, 0.25))[..., None]
+            wdg = np.maximum(L['rimW'], 1.7724539 / np.sqrt(nf))
+            wsc = np.where(L['rimB'] > 0, L['rimW'] / wdg, 1.0)
+            rimw = discW(np.clip(r / np.maximum(R, 1e-3), 0, 1), L['rimB'] * wsc, L['coreB'], wdg)
+            g = np.clip(R[..., None] * caScale(L, True) - r[..., None] + 1, 0, 1) * (rimw / np.maximum(ce * ce, 0.25))[..., None]
             g = g * mf[..., None]
             accC += F[..., :3] * g
             accW += F[..., 3:4] * g
@@ -241,9 +272,10 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
             cq = np.maximum(-cqs, 0)
             N = lod(nearP, (fqx + 0.5) / hw, (fqy + 0.5) / hh, Ln)
             R = cq * R0
-            rimw = 1 + L['rimF'] * sm(0.6, 1.0, r / np.maximum(R, 1e-3)) * 2
-            ca = np.array([1.0, -1.0, 1.0]) * L['ca']
-            cov = np.clip(R[..., None] * (1 + ca) - r[..., None] + 1, 0, 1) * ((cqs < -0.25) & mn)[..., None]
+            wdn = np.maximum(L['rimW'], 1.7724539 / np.sqrt(nn))
+            wsn = np.where(L['rimF'] > 0, L['rimW'] / wdn, 1.0)
+            rimw = discW(np.clip(r / np.maximum(R, 1e-3), 0, 1), L['rimF'] * wsn, L['coreF'], wdn)
+            cov = np.clip(R[..., None] * caScale(L, False) - r[..., None] + 1, 0, 1) * ((cqs < -0.25) & mn)[..., None]
             g = cov * (rimw / np.maximum(cq * cq, 0.25))[..., None]
             nC += N[..., :3] * g
             nW += N[..., 3:4] * g
