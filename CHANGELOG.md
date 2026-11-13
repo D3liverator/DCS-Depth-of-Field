@@ -3,6 +3,30 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.9.0
+
+- **Cuatro perfiles nuevos:**
+  - **Pentacon 135** (f/2.8, 15 láminas): discos redondos a cualquier diafragma, con el borde marcado;
+  - **Supertele 600** (f/4, actual): bokeh cremoso sin contorno, ojo de gato en los bordes, casi sin destellos;
+  - **Catadioptrico 500** (f/5.6 fijo, de espejos): discos en **rosquilla**, sin color en los bordes, poco contraste;
+  - **Dream Lens 50** (Canon 50 mm f/0.95): desenfoque enorme, halo sobre lo enfocado, ojo de gato y viñeteo fuertes.
+- Claves nuevas de los perfiles: `obstruction` (espejo central del catadióptrico: fracción del radio del disco que
+  queda a oscuras) y `fixed` (diafragma fijo: el número f es siempre `fopen`; las teclas y Touch Portal no lo cambian).
+- Configurador: las dos claves nuevas y la rosquilla en la vista previa.
+
+Aproximaciones: el Pentacon usa el esquema del triplete y el Supertele el del doble Gauss (no hay esquema de
+teleobjetivo), así que sus fantasmas son orientativos; el Catadioptrico no lleva fantasmas, solo velo.
+
+Instalar: activa la nueva versión en OvGME. **Sustituye `LensDOF_perfiles.cfg`** (ahí están los perfiles nuevos); si
+tienes perfiles tuyos, cópialos al archivo nuevo. Camera6DOF no cambia.
+
+Qué probar:
+- Catadioptrico 500 con zoom fuerte y luces o reflejos detrás del avión: rosquillas. Que F7 / F8 y *tomar diafragma*
+  no cambien su f/5.6.
+- Dream Lens 50: con FOV medio ya desenfoca mucho; mira si el halo sobre el avión enfocado te parece excesivo.
+- Supertele 600 y Pentacon 135 con FOV pequeño: fondo cremoso frente a discos con borde.
+- El paso de un perfil a otro con transición (sobre todo hacia el Catadioptrico y desde él).
+
 ## v0.8.1
 
 - El **aviso en pantalla** (perfil, diafragma y los avisos de Camera6DOF) viene **apagado** (`osd = 0`). Se enciende

@@ -195,6 +195,22 @@ try:
         g1, g0 = np.abs(np.diff(s1.mean(axis=2), axis=1)).mean(), np.abs(np.diff(s0.mean(axis=2), axis=1)).mean()
         ok(g1 > 1.15 * g0, 'luces con su disco: discos con borde definido (aro del Trioplan), contraste %.2f frente a %.2f' % (g1, g0))
 
+    # catadioptrico (v0.9): las luces desenfocadas son rosquillas (zonas oscuras rodeadas de luz); sin espejo, discos llenos
+    c1, _ = dibujar('cata1', 2, entorno=en, profile='Catadioptrico 500', **lu)
+    c0, _ = dibujar('cata0', 2, entorno=en, profile='Prueba', perfil=('Catadioptrico 500', dict(obstruction=0)), **lu)
+    if c1 is not None and c0 is not None:
+        try:
+            from scipy import ndimage
+
+            def huecos(img):
+                m = img.mean(axis=2) > 90
+                m[136:232, 184:406] = False            # sin el avion enfocado (su ajedrezado tiene huecos)
+                return int((ndimage.binary_fill_holes(m) & ~m).sum())
+            h1, h0 = huecos(c1), huecos(c0)
+            ok(h1 > 150 and h1 > 5 * h0, 'catadioptrico: discos en rosquilla (%d px de hueco frente a %d sin espejo)' % (h1, h0))
+        except ImportError:
+            print('aviso: sin scipy no se prueba la rosquilla')
+
     # efectos de lente (perfil Anamorfico): sin efectos frente a efectos al doble. Cada destello se prueba aparte con el
     # perfil [Prueba] (copia del Anamorfico con los otros apagados)
     base = dict(strength=100, max_radius=5, vignette=0, ca_lateral=0, breathing=0)

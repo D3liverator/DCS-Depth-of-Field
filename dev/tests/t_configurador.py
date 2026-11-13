@@ -87,7 +87,7 @@ out.nombre = P.list[P.list.length - 1].name;
 const pv = {};
 N.parseProfiles(perf).list.forEach(p => { const o = {}; p.lines.forEach(l => { if (l.k) o[l.k] = parseFloat(l.raw); }); pv[p.name] = o; });
 out.params = D.casos.map(([n, f]) => {
-  const d = Object.assign({fopen:1.4,blades:9,rotation:0,roundness:1,open_round:1,squeeze:1,rim_front:0,rim_back:0,cateye:0,field:0,ca:0,highlight:0,glow:0,vignette:0,ca_lat:0,ghosts:0,streak:0,streak_len:0.3,breathing:0,swirl:0,rim_width:0.4,core_back:0,core_front:0,optics:0,coating:2,focal:50,veil:0,star:0,streak_tint:0,ghost_a_pos:0,ghost_a_size:0,ghost_a_gain:0,ghost_a_tint:0,ghost_b_pos:0,ghost_b_size:0,ghost_b_gain:0,ghost_b_tint:0}, pv[n]);
+  const d = Object.assign({fopen:1.4,blades:9,rotation:0,roundness:1,open_round:1,squeeze:1,rim_front:0,rim_back:0,cateye:0,field:0,ca:0,highlight:0,glow:0,vignette:0,ca_lat:0,ghosts:0,streak:0,streak_len:0.3,breathing:0,swirl:0,rim_width:0.4,core_back:0,core_front:0,optics:0,coating:2,focal:50,veil:0,star:0,streak_tint:0,ghost_a_pos:0,ghost_a_size:0,ghost_a_gain:0,ghost_a_tint:0,ghost_b_pos:0,ghost_b_size:0,ghost_b_gain:0,ghost_b_tint:0,obstruction:0,fixed:0}, pv[n]);
   const L = N.lensParams(d, f);
   return [L, D.pts.map(q => N.shapeR(q[0], q[1], q[2], q[3], L)), N.ghostsOf(L).map(g => [g.k, g.radius, g.clipK, g.clipR])];
 });
@@ -121,7 +121,7 @@ console.log(JSON.stringify(out));
         pdif = 0.0
         for (n, f), (L, rs, gs) in zip(casos, o['params']):
             Lp = B.params(prof[n], f)
-            for k in ('f', 'round', 'rimF', 'rimB', 'cat', 'ca', 'glow', 'swirl', 'rimW', 'coreB', 'coreF'):
+            for k in ('f', 'round', 'rimF', 'rimB', 'cat', 'ca', 'glow', 'swirl', 'rimW', 'coreB', 'coreF', 'obs'):
                 pdif = max(pdif, abs(Lp[k] - L[k]))
             Lq = dict(Lp)
             for (dx, dy, sx, sy), rv in zip(pts, rs):

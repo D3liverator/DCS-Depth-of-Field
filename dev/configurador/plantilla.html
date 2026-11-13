@@ -266,7 +266,7 @@ var NUC = (function () {
   function clamp(x, a, b) { return Math.min(Math.max(x, a), b); }
   // lo mismo que profParams() de lensdof.c (y params() del simulador)
   function lensParams(pv, fnum) {
-    var f = Math.max(fnum, pv.fopen), st = Math.max(0, Math.log2(f / pv.fopen));
+    var f = pv.fixed > 0.5 ? pv.fopen : Math.max(fnum, pv.fopen), st = Math.max(0, Math.log2(f / pv.fopen));
     var sat1 = clamp(1 - st, 0, 1), rimK = 1 - 0.25 * Math.min(st, 3);
     return { f: f, blades: pv.blades, rot: pv.rotation * Math.PI / 180,
       round: pv.roundness + (1 - pv.roundness) * pv.open_round * sat1, squeeze: pv.squeeze,
@@ -275,7 +275,7 @@ var NUC = (function () {
       vig: pv.vignette * clamp(1 - st / 3, 0, 1), caLat: pv.ca_lat, ghosts: pv.ghosts, streak: pv.streak, streakLen: pv.streak_len,
       breath: pv.breathing,
       swirl: clamp(pv.swirl, 0, 0.9) * clamp(1 - st / 2.5, 0, 1), rimW: clamp(pv.rim_width, 0.02, 1),
-      coreB: pv.core_back * rimK, coreF: pv.core_front * rimK,
+      coreB: pv.core_back * rimK, coreF: pv.core_front * rimK, obs: clamp(pv.obstruction, 0, 0.9),
       optics: Math.round(pv.optics), coating: Math.round(pv.coating), focal: pv.focal, veil: pv.veil, streakTint: clamp(pv.streak_tint, 0, 1),
       star: pv.blades >= 3 ? pv.star * clamp(1 - (pv.roundness + (1 - pv.roundness) * pv.open_round * sat1) + 0.15 * st, 0, 1.5) : 0,
       starLen: 0.05 * (1 + 0.5 * st),
@@ -284,9 +284,10 @@ var NUC = (function () {
   }
   function sm01(a, b, x) { var t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
   // copia de discW() del hlsl: reparto de la luz dentro del disco
-  function discW(x, rim, core, wd) {
+  function discW(x, rim, core, wd, obs) {
     var w = rim >= 0 ? 1 + rim * 2 * sm01(1 - wd, 1, x) : 1 + rim * sm01(1 - Math.max(wd, 0.5), 1, x);
-    return Math.max(w + core * (1 - x * x), 0.02);
+    var hole = obs > 0 ? 0.02 + 0.98 * sm01(obs - 0.06, obs + 0.06, x) : 1;
+    return Math.max(w + core * (1 - x * x), 0.02) * hole;
   }
   // copia de caScale() del hlsl
   function caScale(ca, back) {
@@ -617,6 +618,7 @@ var STOPS = [0.95, 1, 1.2, 1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11, 16];
 function prevStops() {
   var p = S.perf.list[S.sel]; if (!p) return [2];
   var fo = profVals(p).fopen;
+  if (profVals(p).fixed > 0.5) return [fo];
   return [fo].concat(STOPS.filter(function (s) { return s > fo * 1.03; }));
 }
 function setupPrevF() {
@@ -652,7 +654,7 @@ function drawPrev() {
       var o = (y * W + x) * 3;
       for (var ch = 0; ch < 3; ch++) {
         var Rc = Rs * cs[ch];
-        acc[o + ch] += NUC.clamp(Rc - r + 1, 0, 1) * NUC.discW(NUC.clamp(r / Math.max(Rc, 1e-3), 0, 1), rim, core, wd) * e * l.c[ch] * 0.12;
+        acc[o + ch] += NUC.clamp(Rc - r + 1, 0, 1) * NUC.discW(NUC.clamp(r / Math.max(Rc, 1e-3), 0, 1), rim, core, wd, L.obs) * e * l.c[ch] * 0.12 / (1 - L.obs * L.obs);
       }
     }
   });

@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.8.1
+# DCS-Depth-of-Field v0.9.0
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -109,6 +109,10 @@ FOV, el número f y las distancias. Vienen estos (en `Scripts\LensDOF\LensDOF_pe
 | Biotar 75 | f/1.5 | Carl Zeiss Jena 75 mm: más remolino que el Helios, discos con contorno, halo en las luces y viñeteo fuerte |
 | Trioplan 100 | f/2.8 | Triplete sin tratar: «pompas de jabón», discos con un aro fino y cálido en el borde |
 | Anamorfico | f/2 | Discos ovalados en vertical, raya horizontal cálida, fantasma «cometa» y mucho velo |
+| Pentacon 135 | f/2.8 | Tele de 15 láminas («bokeh monster»): discos redondos a cualquier diafragma, con el borde marcado |
+| Supertele 600 | f/4 | Teleobjetivo actual: bokeh cremoso sin contorno, ojo de gato en los bordes, casi sin destellos |
+| Catadioptrico 500 | f/5.6 fijo | Teleobjetivo de espejos: discos en **rosquilla**, sin color en los bordes, poco contraste. El diafragma no se puede cerrar |
+| Dream Lens 50 | f/0.95 | Canon 50 mm f/0.95: desenfoque enorme, halo sobre lo enfocado, ojo de gato y viñeteo fuertes, velo cálido |
 
 Se elige con `profile` en `LensDOF.cfg` o con Ctrl+Mayús+F9 durante el juego. El número f nunca baja de la apertura
 máxima del perfil (`fnumber = 0` = plena apertura). Al cerrar el diafragma el carácter se suaviza como en la lente de
@@ -122,6 +126,8 @@ Puedes cambiar los perfiles o añadir los tuyos (hasta 32) con estas claves:
 | `blades`, `rotation`, `roundness` | Láminas del diafragma (0 = círculo), giro en grados y redondez (0 = lados rectos, 1 = círculo) |
 | `open_round` | 1 = a plena apertura es redondo y las láminas se ven al cerrar un paso |
 | `squeeze` | Anamórfico: más de 1 = discos ovalados en vertical |
+| `fixed` | 1 = diafragma fijo: el número f es siempre `fopen` (catadióptricos) |
+| `obstruction` | Catadióptrico: fracción del radio del disco que tapa el espejo central (0 a 0,9); da los discos en rosquilla |
 | `rim_front`, `rim_back` | Borde de los discos delante / detrás del enfoque: más de 0 brillante (pompa de jabón), menos de 0 blando |
 | `rim_width` | Ancho de ese borde (fracción del radio): 0,4 ancho y suave; 0,05 un aro fino |
 | `core_front`, `core_back` | Centro del disco más brillante (más de 0) o más oscuro (menos de 0) |

@@ -58,6 +58,8 @@ PERFILES = [
         dict(k='rotation', t='num', min=0, max=90, step=1, label='Giro del polígono (grados)'),
         dict(k='roundness', t='num', min=0, max=1, step=0.05, label='Redondez', desc='0 = lados rectos, 1 = círculo.'),
         dict(k='open_round', t='bool', label='Redondo a plena apertura', desc='Las láminas se ven al cerrar un paso.'),
+        dict(k='fixed', t='bool', label='Diafragma fijo', desc='El número f es siempre la apertura máxima (catadióptricos): no se puede cerrar.'),
+        dict(k='obstruction', t='num', min=0, max=0.9, step=0.01, label='Espejo central', desc='Catadióptrico: fracción del radio del disco que tapa el espejo. Da los discos en rosquilla. 0 = sin espejo.'),
         dict(k='squeeze', t='num', min=0.5, max=3, step=0.05, label='Anamórfico', desc='Más de 1 = discos ovalados en vertical.'),
     ]),
     ('Carácter del bokeh', [
@@ -104,7 +106,7 @@ PERFILES = [
 PERFIL_DEF = dict(fopen=1.4, blades=9, rotation=0, roundness=1, open_round=1, squeeze=1, rim_front=0, rim_back=0, cateye=0,
                   field=0, ca=0, highlight=0, glow=0, vignette=0, ca_lat=0, ghosts=0, streak=0, streak_len=0.3, breathing=0,
                   swirl=0, rim_width=0.4, core_back=0, core_front=0, optics=0, coating=2, focal=50, veil=0, star=0, streak_tint=0,
-                  ghost_a_pos=0, ghost_a_size=0, ghost_a_gain=0, ghost_a_tint=0, ghost_b_pos=0, ghost_b_size=0, ghost_b_gain=0, ghost_b_tint=0)
+                  ghost_a_pos=0, ghost_a_size=0, ghost_a_gain=0, ghost_a_tint=0, ghost_b_pos=0, ghost_b_size=0, ghost_b_gain=0, ghost_b_tint=0, obstruction=0, fixed=0)
 
 # Controles del mod para la pestaña «Controles» del configurador: [titulo, nota, [(control, que hace)]].
 # Las teclas tienen que coincidir con las de keyEdge() en lensdof.c (dev/tests/t_configurador.py lo comprueba).

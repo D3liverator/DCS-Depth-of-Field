@@ -22,7 +22,7 @@ def ok(cond, msg):
 
 
 P = B.perfiles()
-ok(len(P) >= 5, 'perfiles leidos: %s' % ', '.join(P))
+ok(len(P) >= 9, 'perfiles leidos: %s' % ', '.join(P))
 
 # escena: avion enfocado delante de un fondo con luces
 col, dist = B.escena(320, 180)
@@ -45,13 +45,13 @@ col, dist = B.escena_discos(320, 180)
 H, W = dist.shape
 
 
-def disco(name, fnum=0, gx=2, gy=1):
+def disco(name, fnum=0, gx=2, gy=1, strength=4.0, half=22):
     L = B.params(P[name] if isinstance(name, str) else name, fnum)
-    img, _ = B.render(col, dist, L, 20.0, B.lente_k(W, 20.0, fov_deg=10.0, fnum=L['f'], strength=4.0), maxR=0.06 * W,
+    img, _ = B.render(col, dist, L, 20.0, B.lente_k(W, 20.0, fov_deg=10.0, fnum=L['f'], strength=strength), maxR=0.06 * W,
                       samples=64)
     x, y = int((gx + 0.5) * W / 5), int((gy + 0.5) * H / 3)
     a = img[..., 1] - 0.02
-    win = a[y - 22:y + 23, x - 22:x + 23]
+    win = a[y - half:y + half + 1, x - half:x + half + 1]
     return win > win.max() * 0.35
 
 
@@ -108,6 +108,13 @@ ok(wf[0] > 1.5 * wf[-1], 'Trioplan 100: delante del enfoque, centro brillante y 
 ok(B.caScale(T, True)[0] > 1 > B.caScale(T, True)[2] and B.caScale(B.params(P['Helios 44-2'], 0), True)[1] > 1,
    'color del borde: calido en el Trioplan (ca < 0), verde en el Helios (ca > 0)')
 
+# catadioptrico: discos en rosquilla (centro oscuro) y diafragma fijo
+m = disco('Catadioptrico 500', strength=12.0, half=26)
+cy, cx = [int(round(v.mean())) for v in np.nonzero(m)]
+ok(not m[cy - 2:cy + 3, cx - 2:cx + 3].any() and m.sum() > 100, 'Catadioptrico 500: disco en rosquilla (centro oscuro, %d px)' % m.sum())
+ok(B.params(P['Catadioptrico 500'], 11)['f'] == P['Catadioptrico 500']['fopen'], 'Catadioptrico 500: diafragma fijo')
+ok(B.params(P['Dream Lens 50'], 0)['f'] == 0.95 and B.params(P['Supertele 600'], 0)['f'] == 4.0, 'aperturas del Dream Lens y del Supertele')
+
 # al cerrar el diafragma el caracter se suaviza
 a, b = B.params(P['Helios 44-2'], 0), B.params(P['Helios 44-2'], 8)
 ok(b['cat'] < a['cat'] and b['glow'] < a['glow'] and b['round'] <= a['round'], 'Helios 44-2: menos caracter a f/8')
@@ -157,7 +164,8 @@ for frag in ('float2 e = float2(dir.x * lSqueeze, dir.y);', 'float m = th - seg 
              '(float)nf / (3.14159265 * c0 * c0 * max(c0 * c0, 0.25))', 'float ce = min(max(cqs, 0.0), c0);',
              'float m = 1.0 - lSwirl * smooth01(0.08, 0.5, rho);', 'float dt = dir.x * u.y - dir.y * u.x;',
              'float w = (rim >= 0.0) ? 1.0 + rim * 2.0 * e : 1.0 + rim * smooth01(1.0 - max(wd, 0.5), 1.0, x);',
-             'return max(w + core * (1.0 - x * x), 0.02);', 'float3 v = (lCA >= 0.0) ? float3(-1.0, 1.0, -1.0) : float3(1.0, 0.25, -1.0);',
+             'return max(w + core * (1.0 - x * x), 0.02) * hole;', 'lerp(0.02, 1.0, smooth01(lObstruct - 0.06, lObstruct + 0.06, x))',
+             'w0 *= lerp(1.0, 0.02, saturate(c0 - 0.5));', 'float3 v = (lCA >= 0.0) ? float3(-1.0, 1.0, -1.0) : float3(1.0, 0.25, -1.0);',
              'float wdg = max(lRimWidth, 1.7724539 / sqrt((float)nf));', 'saturate(log2(1.0 + lumOf(c)) - 1.0)',
              'nA += cov.g * rn * rn / ((float)nn * max(cq * cq, 0.25));', 'log2(max(rn, 1.0))', 'saturate(B.a * 4.0)',
              'float wb = 1.0 - smooth01(0.25, 1.0, -s);', 'float gap = length(float2(max(abs(dx) - 1, 0), max(abs(dy) - 1, 0)))',

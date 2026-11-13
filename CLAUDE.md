@@ -99,6 +99,8 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   según `coating`. Van en el cbuffer b1 (`FlareParams`, 136 floats) y los dibuja `flareAt()` con el velo y la estrella.
   El configurador lleva una copia en JS (`ghostsOf`, `OPT`): **si cambia una, cambiar la otra**. La ganancia de los
   fantasmas (raíz de la física, atenuando los grandes) está sin calibrar con DCS.
+- Catadióptrico (v0.9): `obstruction` (b0 float 47, `lObstruct`) apaga el centro del disco dentro de `discW()` (shader,
+  simulador y configurador) y `fixed` deja el número f en `fopen` (`fEffOf`, `apertureStep`).
 - Transiciones (v0.7): `animStart` / `animTick` (lista `g_anim`) llevan un ajuste numérico a su valor en `s` segundos
   (`fnumber` en escala logarítmica); `profileTo(i, s)` mezcla dos perfiles (`g_profFrom`, `blendT`): `profParams` y
   `fxParams` interpolan, las láminas cambian a mitad de camino y la redondez sube a 1 en el centro. `setKey()` = todas

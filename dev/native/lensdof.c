@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.8.1"
+#define LENSDOF_VERSION "0.9.0"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -114,6 +114,8 @@ typedef struct {
 	float veil;			/* velo: luz parasita que levanta los negros con una luz fuerte en la imagen */
 	float star;			/* estrella de difraccion alrededor de la luz (puntas segun las laminas, crece al cerrar) */
 	float streak_tint;	/* color de la raya: 0 azul, 1 calido */
+	float obstruction;	/* catadioptrico: fraccion del radio del disco tapada por el espejo central (0 a 0.9) */
+	float fixed;		/* 1 = diafragma fijo: el numero f es siempre fopen */
 	/* dos fantasmas puestos a mano (los que el esquema no da): sitio (x la posicion de la luz respecto al centro; -1 = al
 	   otro lado), radio (fraccion del ancho), intensidad y color (0 crema, 0,5 blanco, 1 violeta) */
 	float ghost_a_pos, ghost_a_size, ghost_a_gain, ghost_a_tint, ghost_b_pos, ghost_b_size, ghost_b_gain, ghost_b_tint;
@@ -284,6 +286,8 @@ static void profLoad(void) {
 			else if (!strcmp(key, "veil")) cur->veil = v;
 			else if (!strcmp(key, "star")) cur->star = v;
 			else if (!strcmp(key, "streak_tint")) cur->streak_tint = v;
+			else if (!strcmp(key, "obstruction")) cur->obstruction = v;
+			else if (!strcmp(key, "fixed")) cur->fixed = v;
 			else if (!strcmp(key, "ghost_a_pos")) cur->ghost_a_pos = v;
 			else if (!strcmp(key, "ghost_a_size")) cur->ghost_a_size = v;
 			else if (!strcmp(key, "ghost_a_gain")) cur->ghost_a_gain = v;
@@ -360,6 +364,7 @@ static float blendT(void) {
 
 /* numero f de una lente: el de los ajustes, nunca mas abierto que ella (0 = plena apertura) */
 static float fEffOf(const Profile *p) {
+	if (p->fixed > 0.5f) return p->fopen;					/* diafragma fijo (catadioptricos) */
 	return g_cfg.fnumber < p->fopen ? p->fopen : g_cfg.fnumber;
 }
 
@@ -388,7 +393,7 @@ static void profParamsOf(const Profile *p, float *Q) {
 	Q[8] = p->ca * clampf(1.0f - st / 3.0f, 0.0f, 1.0f);
 	Q[9] = p->highlight;
 	Q[10] = p->glow * clampf(1.0f - st / 1.5f, 0.0f, 1.0f);
-	Q[11] = 0.0f;
+	Q[11] = clampf(p->obstruction, 0.0f, 0.9f);	/* va en P[47] */
 	/* v0.8 (van en P[43..46]) */
 	Q[12] = clampf(p->swirl, 0.0f, 0.9f) * clampf(1.0f - st / 2.5f, 0.0f, 1.0f);
 	Q[13] = clampf(p->rim_width, 0.02f, 1.0f);
@@ -415,6 +420,7 @@ static void apertureStep(int dir) {
 	static const float stops[] = { 0.95f, 1.0f, 1.2f, 1.4f, 1.8f, 2.0f, 2.8f, 4.0f, 5.6f, 8.0f, 11.0f, 16.0f, 22.0f, 32.0f };
 	int n = (int)(sizeof(stops) / sizeof(stops[0]));
 	float f = fEff(), fo = g_prof[g_curProf].fopen, nf;
+	if (g_prof[g_curProf].fixed > 0.5f) return;		/* diafragma fijo */
 	if (dir < 0) { nf = fo; for (int i = n - 1; i >= 0; --i) if (stops[i] < f * 0.97f) { nf = stops[i]; break; } if (nf < fo) nf = fo; }
 	else { nf = stops[n - 1]; for (int i = 0; i < n; ++i) if (stops[i] > f * 1.03f) { nf = stops[i]; break; } }
 	animStart(&g_cfg.fnumber, nf, nf, nf, 0.0f, 0);
@@ -1225,7 +1231,8 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	memcpy(P + 20, Q, 12 * sizeof(float));
 	P[31] = g_cfg.bokeh_lights;
 	fxParams(P + 32);
-	memcpy(P + 43, Q + 12, 4 * sizeof(float));		/* remolino, ancho del borde, centro detras / delante */
+	memcpy(P + 43, Q + 12, 4 * sizeof(float));
+	P[47] = Q[11];									/* espejo central (rosquilla) */		/* remolino, ancho del borde, centro detras / delante */
 	float F[FLARE_FLOATS];
 	flareParams(F);
 	int sprites = g_cfg.bokeh_sprites && g_cfg.bokeh_lights > 1.0e-3f && g_csSprPick && g_vsSpr && g_psSpr;

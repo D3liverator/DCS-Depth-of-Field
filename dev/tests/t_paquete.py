@@ -89,7 +89,8 @@ ok(len(secciones) >= 5 and len(secciones) == len(set(s.lower() for s in seccione
 ok(claves_prof <= claves_prof_c, 'claves de los perfiles conocidas por la DLL (%s)' % sorted(claves_prof - claves_prof_c))
 m = re.search(r'^profile\s*=\s*([^;\r\n]*?)\s*(;|$)', cfg, re.M)
 ok(m is not None and m.group(1).lower() in [x.lower() for x in secciones], 'el perfil de LensDOF.cfg existe (%s)' % (m and m.group(1)))
-for n in ('Moderno', 'Helios 44-2', 'Biotar 75', 'Trioplan 100', 'Anamorfico'):
+for n in ('Moderno', 'Helios 44-2', 'Biotar 75', 'Trioplan 100', 'Anamorfico', 'Pentacon 135', 'Supertele 600',
+          'Catadioptrico 500', 'Dream Lens 50'):
     ok(n in secciones, 'perfil ' + n)
 
 # shaders: puntos de entrada que la DLL compila = los del hlsl

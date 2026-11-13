@@ -19,7 +19,7 @@ LENS = os.path.join(ROOT, 'es', 'DCS-Depth-of-Field', 'Scripts', 'LensDOF')
 
 # ----- perfiles (mismo lector y mismos ajustes por diafragma que lensdof.c) -----
 DEF = dict(fopen=1.4, blades=9, rotation=0, roundness=1, open_round=1, squeeze=1, rim_front=0, rim_back=0, cateye=0,
-           field=0, ca=0, highlight=0, glow=0, swirl=0, rim_width=0.4, core_back=0, core_front=0)
+           field=0, ca=0, highlight=0, glow=0, swirl=0, rim_width=0.4, core_back=0, core_front=0, obstruction=0, fixed=0)
 
 
 def perfiles(path=os.path.join(LENS, 'LensDOF_perfiles.cfg')):
@@ -37,7 +37,7 @@ def perfiles(path=os.path.join(LENS, 'LensDOF_perfiles.cfg')):
 
 def params(p, fnum):
     """Lo mismo que profParams() de la DLL: el caracter segun lo cerrado que este el diafragma."""
-    f = max(fnum, p['fopen'])
+    f = p['fopen'] if p.get('fixed', 0) > 0.5 else max(fnum, p['fopen'])
     st = max(0.0, math.log2(f / p['fopen']))
     sat1 = min(max(1 - st, 0), 1)
     rimK = 1 - 0.25 * min(st, 3)
@@ -48,7 +48,7 @@ def params(p, fnum):
                 ca=p['ca'] * min(max(1 - st / 3, 0), 1), high=p['highlight'],
                 glow=p['glow'] * min(max(1 - st / 1.5, 0), 1),
                 swirl=min(max(p['swirl'], 0), 0.9) * min(max(1 - st / 2.5, 0), 1), rimW=min(max(p['rim_width'], 0.02), 1),
-                coreB=p['core_back'] * rimK, coreF=p['core_front'] * rimK)
+                coreB=p['core_back'] * rimK, coreF=p['core_front'] * rimK, obs=min(max(p['obstruction'], 0), 0.9))
 
 
 # ----- shader -----
@@ -100,11 +100,12 @@ def _sm(a, b, x):
     return t * t * (3 - 2 * t)
 
 
-def discW(x, rim, core, wd):
+def discW(x, rim, core, wd, obs=0.0):
     """Copia de discW() del hlsl: reparto de la luz dentro del disco (rim y wd pueden ser por pixel)."""
     e = _sm(1.0 - wd, 1.0, x)
     w = np.where(rim >= 0, 1.0 + rim * 2.0 * e, 1.0 + rim * _sm(1.0 - np.maximum(wd, 0.5), 1.0, x))
-    return np.maximum(w + core * (1.0 - x * x), 0.02)
+    hole = 0.02 + 0.98 * _sm(obs - 0.06, obs + 0.06, x) if obs > 0 else 1.0
+    return np.maximum(w + core * (1.0 - x * x), 0.02) * hole
 
 
 def caScale(L, back):
@@ -234,6 +235,8 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
     nf = muestras(c0, samples)
     Lf = nivel(c0, nf)
     w0 = 1.0 / np.maximum(c0 * c0, 0.25) * nf / (math.pi * np.maximum(c0 * c0, 0.25))
+    if L['obs'] > 0:
+        w0 = w0 * (1.0 + (0.02 - 1.0) * np.clip(c0 - 0.5, 0, 1))      # rosquilla: el propio punto no entra en su disco
     accC = ctr[..., :3] * w0[..., None]
     accW = np.repeat((ctr[..., 3] * w0)[..., None], 3, axis=2)
     nn = muestras(rn, samples)
@@ -258,7 +261,7 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
             R = ce * R0
             wdg = np.maximum(L['rimW'], 1.7724539 / np.sqrt(nf))
             wsc = np.where(L['rimB'] > 0, L['rimW'] / wdg, 1.0)
-            rimw = discW(np.clip(r / np.maximum(R, 1e-3), 0, 1), L['rimB'] * wsc, L['coreB'], wdg)
+            rimw = discW(np.clip(r / np.maximum(R, 1e-3), 0, 1), L['rimB'] * wsc, L['coreB'], wdg, L['obs'])
             g = np.clip(R[..., None] * caScale(L, True) - r[..., None] + 1, 0, 1) * (rimw / np.maximum(ce * ce, 0.25))[..., None]
             g = g * mf[..., None]
             accC += F[..., :3] * g
@@ -274,7 +277,7 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
             R = cq * R0
             wdn = np.maximum(L['rimW'], 1.7724539 / np.sqrt(nn))
             wsn = np.where(L['rimF'] > 0, L['rimW'] / wdn, 1.0)
-            rimw = discW(np.clip(r / np.maximum(R, 1e-3), 0, 1), L['rimF'] * wsn, L['coreF'], wdn)
+            rimw = discW(np.clip(r / np.maximum(R, 1e-3), 0, 1), L['rimF'] * wsn, L['coreF'], wdn, L['obs'])
             cov = np.clip(R[..., None] * caScale(L, False) - r[..., None] + 1, 0, 1) * ((cqs < -0.25) & mn)[..., None]
             g = cov * (rimw / np.maximum(cq * cq, 0.25))[..., None]
             nC += N[..., :3] * g

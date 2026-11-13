@@ -100,7 +100,7 @@ cbuffer LensParams : register(b0)
 	float  lRimWidth;		// ancho del borde brillante (fraccion del radio)
 	float  lCoreBack;		// centro del disco mas brillante (+) u oscuro (-), detras del enfoque
 	float  lCoreFront;		// lo mismo delante
-	float  ePad6;
+	float  lObstruct;		// catadioptrico: fraccion del radio tapada por el espejo central (discos en rosquilla)
 	// aviso en pantalla (la DLL; texto ASCII de hasta 64 caracteres, 4 por uint)
 	float  oAlpha;			// 0 = sin aviso
 	float  oLen;			// caracteres
@@ -281,7 +281,8 @@ float discW(float x, float rim, float core, float wd)
 {
 	float e = smooth01(1.0 - wd, 1.0, x);
 	float w = (rim >= 0.0) ? 1.0 + rim * 2.0 * e : 1.0 + rim * smooth01(1.0 - max(wd, 0.5), 1.0, x);
-	return max(w + core * (1.0 - x * x), 0.02);
+	float hole = (lObstruct > 0.0) ? lerp(0.02, 1.0, smooth01(lObstruct - 0.06, lObstruct + 0.06, x)) : 1.0;
+	return max(w + core * (1.0 - x * x), 0.02) * hole;
 }
 
 // ----- CS_Focus: punto de enfoque y rango (un grupo de 16x12 hilos) ---------------------------------------
@@ -588,7 +589,7 @@ float4 PS_Spr(SprOut i) : SV_Target0
 	float3 x = saturate(r / max(Rc, 1.0e-3));
 	float3 w = cov * float3(discW(x.r, rim, core, wd), discW(x.g, rim, core, wd), discW(x.b, rim, core, wd));
 	// la energia se reparte en el disco (su area por la media del reparto)
-	float mw = 1.0 + max(rim, 0.0) * 2.0 * lRimWidth * (1.0 - 0.5 * lRimWidth) + 0.5 * core;
+	float mw = (1.0 + max(rim, 0.0) * 2.0 * lRimWidth * (1.0 - 0.5 * lRimWidth) + 0.5 * core) * (1.0 - lObstruct * lObstruct);
 	float3 v = i.e * w / (3.14159265 * R * R * max(mw, 0.1));
 	// lo que esta delante de la luz la tapa: una luz del fondo no se ve sobre lo enfocado ni sobre el primer plano
 	if (back) {
@@ -692,6 +693,7 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 		float4 F0 = tFarP.Load(int3(id.xy, 0));
 		// el centro representa 1 px y cada muestra pi*c0^2/n px (si no, la luz queda como un punto en el centro del disco)
 		float w0 = (float)nf / (3.14159265 * c0 * c0 * max(c0 * c0, 0.25));
+		if (lObstruct > 0.0) w0 *= lerp(1.0, 0.02, saturate(c0 - 0.5));	// rosquilla: el propio punto no entra en su disco
 		// la recogida no puede dibujar un aro mas fino que la separacion entre muestras: se ensancha con la misma energia
 		float wdg = max(lRimWidth, 1.7724539 / sqrt((float)nf));
 		float wsc = (lRimBack > 0.0) ? lRimWidth / wdg : 1.0;
