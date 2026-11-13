@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.1.0
+# DCS-Depth-of-Field v0.2.0
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -15,6 +15,8 @@ El zip es un *Mod-Archive* de **OvGME**: cópialo tal cual (sin renombrarlo) en 
 cuyo destino sea **`Saved Games\DCS`** (no la carpeta de instalación de DCS) y actívalo. Si usas varias instancias
 (`Saved Games\DCS.instancia1`…), haz un perfil para cada una.
 
+Al actualizar, si cambiaste `LensDOF.cfg` o `LensDOF_perfiles.cfg`, guarda una copia antes: OvGME los sustituye.
+
 Sin OvGME: copia el contenido de la carpeta `DCS-Depth-of-Field` del zip en `Saved Games\DCS` (quedan
 `Scripts\Hooks\LensDOF-hook.lua` y la carpeta `Scripts\LensDOF`).
 
@@ -29,7 +31,9 @@ Funciona solo: al entrar en una misión enfoca lo que haya en el centro de la im
 |---|---|
 | Ctrl+Mayús+F12 | Enciende / apaga el efecto |
 | Ctrl+Mayús+F11 | Siguiente modo de depuración (0 normal, 1 mapa de desenfoque, 2-4 pruebas) |
-| Ctrl+Mayús+F10 | Relee los ajustes y los shaders sin reiniciar DCS |
+| Ctrl+Mayús+F10 | Relee los ajustes, los perfiles y los shaders sin reiniciar DCS |
+| Ctrl+Mayús+F9 | Siguiente perfil de lente |
+| Ctrl+Mayús+F7 / F8 | Abre / cierra el diafragma un paso (f/1.4, 2, 2.8, 4, 5.6…) |
 
 ### Enfoque
 
@@ -43,6 +47,39 @@ suave (`focus_smooth`).
 Como una lente de verdad: depende del FOV (con FOV pequeño, teleobjetivo, desenfoca mucho más), del número f (`fnumber`:
 menor = menos zona enfocada) y de la distancia al punto enfocado. `strength` multiplica el efecto si quieres exagerarlo o
 suavizarlo, y `max_radius` pone un tope.
+
+### Perfiles de lente
+
+El perfil da el **carácter** del desenfoque, como si cambiaras de objetivo; **cuánto** desenfoca lo siguen decidiendo el
+FOV, el número f y las distancias. Vienen estos (en `Scripts\LensDOF\LensDOF_perfiles.cfg`):
+
+| Perfil | Apertura máx. | Carácter |
+|---|---|---|
+| Moderno | f/1.4 | Discos limpios y redondos (9 láminas) |
+| Helios 44-2 | f/2 | Remolino: ojo de gato hacia los bordes y curvatura de campo; algo de halo |
+| Jupiter-9 | f/2 | Bokeh cremoso (15 láminas) y halo suave a plena apertura |
+| Trioplan 100 | f/2.8 | «Pompas de jabón»: discos con el borde muy marcado |
+| Anamorfico | f/2 | Discos ovalados en vertical |
+| Hexagonal | f/2.8 | Diafragma de 6 láminas rectas |
+
+Se elige con `profile` en `LensDOF.cfg` o con Ctrl+Mayús+F9 durante el juego. El número f nunca baja de la apertura
+máxima del perfil (`fnumber = 0` = plena apertura). Al cerrar el diafragma el carácter se suaviza como en la lente de
+verdad: aparecen las láminas, hay menos ojo de gato, menos halo y menos color en los bordes.
+
+Puedes cambiar los perfiles o añadir los tuyos (hasta 32) con estas claves:
+
+| Clave | Qué hace |
+|---|---|
+| `fopen` | Apertura máxima de la lente |
+| `blades`, `rotation`, `roundness` | Láminas del diafragma (0 = círculo), giro en grados y redondez (0 = lados rectos, 1 = círculo) |
+| `open_round` | 1 = a plena apertura es redondo y las láminas se ven al cerrar un paso |
+| `squeeze` | Anamórfico: más de 1 = discos ovalados en vertical |
+| `rim_front`, `rim_back` | Borde brillante de los discos delante / detrás del enfoque (pompa de jabón) |
+| `cateye` | Ojo de gato hacia los bordes de la imagen (0 a 0,9) |
+| `field` | Curvatura de campo: más de 0 = las esquinas enfocan más lejos |
+| `ca` | Aberración cromática del bokeh: bordes verdes detrás y magenta delante (0 a 0,5) |
+| `highlight` | Realce de las luces fuertes dentro del bokeh |
+| `glow` | Halo suave sobre lo enfocado a plena apertura (0 a 1) |
 
 ### Modo de depuración 1 (mapa)
 
@@ -59,7 +96,8 @@ pulsar Ctrl+Mayús+F10.
 |---|---|---|
 | `enabled` | 1 | 1 = efecto encendido |
 | `debug` | 0 | Modo de depuración (0 normal, 1 mapa, 2 solo copia, 3 calcula sin escribir, 4 solo detecta) |
-| `fnumber` | 4.0 | Número f de la lente |
+| `profile` | Moderno | Perfil de lente (ver arriba) |
+| `fnumber` | 4.0 | Número f de la lente (0 = plena apertura del perfil) |
 | `sensor_mm` | 36 | Ancho del sensor en mm (36 = formato completo; con el FOV da la distancia focal) |
 | `strength` | 1.0 | Multiplicador artístico del desenfoque (1 = lente real) |
 | `max_radius` | 1.0 | Radio máximo del desenfoque, en % del ancho de la imagen |
@@ -75,7 +113,8 @@ pulsar Ctrl+Mayús+F10.
 ## Registro y problemas
 
 `Saved Games\DCS\Logs\LensDOF.log` dice cada 10 s los fps, si encuentra el *tone mapping* de DCS, lo que tarda en la GPU
-y el enfoque (distancia, si es un modelo o el centro, punto de la imagen y FOV). Si algo falla, el efecto se apaga solo y
+y el enfoque (distancia, si es un modelo o el centro, punto de la imagen y FOV). Cada cambio de perfil o de
+diafragma también queda apuntado. Si algo falla, el efecto se apaga solo y
 DCS sigue normal; manda ese archivo y `dcs.log`.
 
 - Si sale la imagen en negro o congelada: Ctrl+Mayús+F12 para apagarlo y manda el registro.

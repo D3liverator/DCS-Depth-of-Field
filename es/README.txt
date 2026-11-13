@@ -1,8 +1,9 @@
-DCS-Depth-of-Field v0.1.0 - Deliverator
+DCS-Depth-of-Field v0.2.0 - Deliverator
 
 Profundidad de campo de camara de verdad para DCS World, tambien en la vista libre (F11):
 enfoca solo al avion mas proximo al centro de la imagen y desenfoca el fondo y lo de delante
-segun el FOV (distancia focal) y el numero f, con bokeh. Pensado para grabar airshows.
+segun el FOV (distancia focal) y el numero f, con bokeh y perfiles de lente que imitan
+objetivos clasicos (Helios 44-2, Jupiter-9, Trioplan 100...). Pensado para grabar airshows.
 Una DLL propia (LensDOF) que se mete justo antes del tone mapping de DCS: no usa ReShade.
 
 INSTALACION (OvGME)
@@ -15,6 +16,8 @@ TECLAS
 - Ctrl+Mayus+F12  encender / apagar el efecto
 - Ctrl+Mayus+F11  modo de depuracion (0 normal, 1 mapa de desenfoque...)
 - Ctrl+Mayus+F10  releer los ajustes (Scripts\LensDOF\LensDOF.cfg) sin reiniciar DCS
+- Ctrl+Mayus+F9   siguiente perfil de lente (Moderno, Helios 44-2, Jupiter-9, Trioplan...)
+- Ctrl+Mayus+F7/F8  abrir / cerrar el diafragma un paso
 
 Registro en Logs\LensDOF.log. Para quitarlo del todo sin OvGME: crea un archivo
 Scripts\LensDOF\LensDOF.off.

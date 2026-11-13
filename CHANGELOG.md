@@ -3,6 +3,27 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.2.0
+
+Perfiles de lente y un bokeh mucho más limpio.
+
+- **Perfiles de lente** en `Scripts\LensDOF\LensDOF_perfiles.cfg`: Moderno, Helios 44-2, Jupiter-9, Trioplan 100,
+  Anamorfico y Hexagonal. Cada uno da forma y carácter al bokeh: láminas del diafragma, ojo de gato hacia los bordes,
+  curvatura de campo (remolino del Helios), borde brillante (pompas de jabón del Trioplan), discos ovalados
+  (anamórfico), aberración cromática en los bordes, realce de luces y halo a plena apertura. Se pueden cambiar y añadir.
+- Al cerrar el diafragma el carácter se suaviza como en la lente de verdad. El número f nunca baja de la apertura máxima
+  del perfil (`fnumber = 0` = plena apertura).
+- Teclas nuevas: **Ctrl+Mayús+F9** siguiente perfil, **Ctrl+Mayús+F7 / F8** abrir / cerrar el diafragma un paso.
+- **Menos grano y sin puntos en el centro de los discos**: prefiltro antes del bokeh, muestras con interpolación y el
+  peso del centro según el área que representa.
+- Simulador de los shaders (`dev/simulador/bokeh.py`) para probar los perfiles sin DCS.
+
+Instalar: si cambiaste `LensDOF.cfg`, guárdalo antes; activa la nueva versión en OvGME (sustituye a la v0.1.0).
+
+Qué probar: cambiar de perfil con Ctrl+Mayús+F9 con luces o reflejos en el fondo (el Trioplan debe dar discos con borde
+brillante; el Helios, discos ovalados hacia las esquinas); abrir y cerrar con F7 / F8; el grano en desenfoques
+grandes; y el «GPU ms» de `Logs\LensDOF.log` comparado con la v0.1.0.
+
 ## v0.1.0
 
 Primera versión publicada: profundidad de campo nativa (DLL LensDOF) que funciona también en la vista libre (F11).

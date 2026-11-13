@@ -21,7 +21,8 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   - `DCS-Depth-of-Field/` — espejo de `Saved Games\DCS`: `Scripts/Hooks/LensDOF-hook.lua` (carga la DLL con `require`;
     en `Scripts/Hooks` **solo** ese .lua: DCS ejecuta cualquier .lua de esa carpeta) y `Scripts/LensDOF/` con
     `lensdof.dll` (**generada**, se versiona), `lensdof.hlsl` (shaders, compilados por la DLL en tiempo de ejecución) y
-    `LensDOF.cfg` (ajustes; el paquete con `debug = 0`). Los tres en ASCII y CRLF.
+    `LensDOF.cfg` (ajustes; el paquete con `debug = 0`) y `LensDOF_perfiles.cfg` (perfiles de lente). Todos en ASCII y
+    CRLF.
 - `dev/native/` — fuentes de la DLL: `lensdof.c` y MinHook (`minhook/`, BSD). `sh dev/native/build.sh` compila con
   MinGW-w64 (`gcc-mingw-w64-x86-64`), deja la DLL en `es/`, comprueba los shaders con glslang (`glslang-tools`,
   `check_hlsl.sh`) y guarda el sello de las fuentes (`lensdof.dll.sello`, `sello.py`): `t_paquete.py` falla si la DLL no
@@ -38,9 +39,13 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   mapping* es el `Draw(3|4)` cuyo PS tiene t0 HDR (RGBA16F, MSAA o no), t4 una Texture3D (LUT) y RT LDR: justo antes se
   ejecuta `runLens` sobre la imagen HDR.
 - `runLens`: guarda y restaura a mano el estado del contexto (`SwapDeviceContextState` rompía el tone mapping: pantalla
-  negra), resuelve el HDR, y lanza `CS_Focus` → `CS_Down` → `CS_Bokeh` → `CS_Filter` → `PS_Composite` (que descarta lo
+  negra), resuelve el HDR, y lanza `CS_Focus` → `CS_Down` → `CS_Pre` → `CS_Bokeh` → `CS_Filter` → `PS_Composite` (que descarta lo
   enfocado para no tocar las muestras MSAA de DCS). Datos de la vista: cbuffer `cPerView` en b7 (copia de
   `context.hlsl`; `gNearFarFovZoom.z` = FOV horizontal en rad).
+- Perfiles de lente: la DLL los lee, calcula con `profParams()` los valores según lo cerrado que esté el diafragma y los
+  pasa en el mismo cbuffer b0 (floats 20-31). La forma del disco es `shapeR()` en el hlsl. `dev/simulador/bokeh.py` es
+  una copia en numpy de los shaders (para probar perfiles y sacar imágenes sin DCS): **si cambia el shader, cambiarlo
+  también** (`t_simulador.py` comprueba fragmentos clave de los dos).
 - Stencil de DCS (`common/stencil.hlsl`): bits 3-5 = tipo de superficie (1 = modelo, 5 = cabina, 7 = vacío); vista
   `X32_TYPELESS_G8X24_UINT`.
 - Estado en la GPU (`uState`): [0] enfoque suavizado, buscado, k, radio; [1] distancias mín./máx., FOV; [2] punto de

@@ -50,7 +50,7 @@ if version:
 dentro = sorted(n[len(nombre) + 1:] for n in nombres if n.startswith(nombre + '/') and not n.endswith('/'))
 ok(dentro and all(n.startswith('Scripts/') for n in dentro), 'el contenedor solo lleva Scripts/ (%d archivos)' % len(dentro))
 for f in ('Scripts/Hooks/LensDOF-hook.lua', 'Scripts/LensDOF/lensdof.dll', 'Scripts/LensDOF/lensdof.hlsl',
-          'Scripts/LensDOF/LensDOF.cfg'):
+          'Scripts/LensDOF/LensDOF.cfg', 'Scripts/LensDOF/LensDOF_perfiles.cfg'):
     ok(f in dentro, 'lleva ' + f)
 ok(not any(n.split('/')[-1].endswith(('.md', '.txt', '.gitkeep')) for n in dentro), 'sin LEEME, README ni .gitkeep en el contenedor')
 hooks = [n for n in dentro if n.startswith('Scripts/Hooks/')]

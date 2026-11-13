@@ -61,7 +61,7 @@ ver = open(os.path.join(ROOT, 'VERSION')).read().strip()
 ok(('LENSDOF_VERSION "%s"' % ver) in open(os.path.join(NAT, 'lensdof.c')).read(), 'version de la DLL = VERSION')
 ok(ver.encode() in open(dll, 'rb').read(), 'la DLL compilada lleva la version %s' % ver)
 
-for rel in ('Hooks/LensDOF-hook.lua', 'LensDOF/lensdof.hlsl', 'LensDOF/LensDOF.cfg'):
+for rel in ('Hooks/LensDOF-hook.lua', 'LensDOF/lensdof.hlsl', 'LensDOF/LensDOF.cfg', 'LensDOF/LensDOF_perfiles.cfg'):
     b = open(os.path.join(MOD, rel), 'rb').read()
     try:
         b.decode('ascii')
@@ -72,12 +72,25 @@ for rel in ('Hooks/LensDOF-hook.lua', 'LensDOF/lensdof.hlsl', 'LensDOF/LensDOF.c
 
 # ajustes: cada clave de LensDOF.cfg la entiende la DLL y viceversa
 src = open(os.path.join(NAT, 'lensdof.c')).read()
-claves_c = set(re.findall(r'!strcmp\(key, "(\w+)"\)', src))
+claves_c = set(re.findall(r'!strcmp\(key, "(\w+)"\)\) c\.', src)) | {'profile'}
 cfg = open(os.path.join(MOD, 'LensDOF', 'LensDOF.cfg')).read()
 claves_cfg = set(re.findall(r'^(\w+)\s*=', cfg, re.M))
 ok(claves_cfg <= claves_c, 'claves de LensDOF.cfg conocidas por la DLL (%s)' % sorted(claves_cfg - claves_c))
 ok(claves_c <= claves_cfg, 'todas las claves de la DLL estan en LensDOF.cfg (%s)' % sorted(claves_c - claves_cfg))
 ok(re.search(r'^debug\s*=\s*0\b', cfg, re.M) is not None, 'depuracion apagada en el paquete')
+
+# perfiles: claves conocidas, nombres unicos y el perfil de LensDOF.cfg existe
+prof = open(os.path.join(MOD, 'LensDOF', 'LensDOF_perfiles.cfg')).read()
+pf = re.sub(r'[;#].*', '', prof)
+secciones = re.findall(r'^\s*\[([^\]]+)\]', pf, re.M)
+claves_prof_c = set(re.findall(r'!strcmp\(key, "(\w+)"\)\) cur->', src))
+claves_prof = set(re.findall(r'^\s*(\w+)\s*=', pf, re.M))
+ok(len(secciones) >= 6 and len(secciones) == len(set(s.lower() for s in secciones)), 'perfiles con nombres unicos: %s' % secciones)
+ok(claves_prof <= claves_prof_c, 'claves de los perfiles conocidas por la DLL (%s)' % sorted(claves_prof - claves_prof_c))
+m = re.search(r'^profile\s*=\s*([^;\r\n]*?)\s*(;|$)', cfg, re.M)
+ok(m is not None and m.group(1).lower() in [x.lower() for x in secciones], 'el perfil de LensDOF.cfg existe (%s)' % (m and m.group(1)))
+for n in ('Helios 44-2', 'Jupiter-9', 'Trioplan 100'):
+    ok(n in secciones, 'perfil ' + n)
 
 # shaders: puntos de entrada que la DLL compila = los del hlsl
 hlsl = open(os.path.join(MOD, 'LensDOF', 'lensdof.hlsl')).read()
