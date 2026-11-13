@@ -200,8 +200,8 @@ DCS sigue normal; manda ese archivo y `dcs.log`.
 - Si sale la imagen en negro o congelada: Ctrl+Mayús+F12 para apagarlo y manda el registro.
 - Si el enfoque está siempre en una distancia absurda: prueba `transpose = 1`.
 - Si no hace nada y el registro dice «tone mapping visto 0», apunta las líneas «sin tone mapping; dibujo de pantalla
-  completa visto: …» y mándalas: dicen qué dibuja DCS en tu configuración. Se vio que con *Efectos de lente* en
-  *Ninguno* (opciones de gráficos de DCS) podía no encontrarlo; con *Suciedad* funciona.
+  completa visto: …» y mándalas: dicen qué dibuja DCS en tu configuración. Funciona con cualquier valor de
+  *Efectos de lente* de DCS.
 - Los efectos de lente propios de DCS (*Destello*) se suman a los del mod: mejor dejar en DCS solo *Suciedad* o nada.
 
 ## Requisitos

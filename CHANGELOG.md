@@ -3,6 +3,12 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## Próxima versión
+
+- El registro ya no se llena con avisos del compilador de shaders (solo se apuntan si hay un error).
+- Confirmado: funciona con *Efectos de lente* de DCS en *Ninguno* (la LUT de color está en otra ranura; la v0.5.3 ya
+  la busca).
+
 ## v0.5.3
 
 - **Fantasmas sin saltos:** su posición sale ahora de la dirección del sol que da DCS, la misma que usan sus propios

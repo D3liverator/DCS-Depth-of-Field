@@ -45,8 +45,9 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   profundidad de la escena es el DSV D32_S8 de tamaño completo que está puesto mientras RT0 es RGBA16F. El *tone
   mapping* es el `Draw(3|4)` cuyo PS tiene t0 HDR (RGBA16F, MSAA o no), t4 una Texture3D (LUT) y RT LDR: justo antes se
   ejecuta `runLens` sobre la imagen HDR. HDR y LUT se buscan en t0-t7 (`maybeTonemap`); si no lo encuentra, el
-  registro dice cada 10 s qué dibujos de pantalla completa ve (`noteCandidate`). El usuario vio que con *Efectos de
-  lente* en *Ninguno* (opción de DCS) el mod no funcionaba en la v0.5.2: pendiente de confirmar con ese registro.
+  registro dice cada 10 s qué dibujos de pantalla completa ve (`noteCandidate`). Con *Efectos de lente* en
+  *Ninguno* (opción de DCS) la LUT pasa de t4 a t3 (lensDirtTex sin enlazar): por eso la v0.5.2 no funcionaba así;
+  desde la v0.5.3 sí (confirmado por el usuario).
 - `runLens`: guarda y restaura a mano el estado del contexto (`SwapDeviceContextState` rompía el tone mapping: pantalla
   negra), resuelve el HDR, y lanza `CS_Focus` → `CS_Down` → `CS_Pre` → `CS_Bokeh` → `CS_Filter` → (destellos: `CS_GBlur` ×2 entorno → `CS_Bright` → `CS_SunReduce` → `CS_Streak` ×3) → `PS_Composite` (que descarta lo
   enfocado para no tocar las muestras MSAA de DCS). Datos de la vista: cbuffer `cPerView` en b7 (copia de

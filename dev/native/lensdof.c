@@ -387,8 +387,9 @@ static ID3DBlob *compileOne(const char *src, size_t n, const char *entry, const 
 	ID3DBlob *code = NULL, *err = NULL;
 	HRESULT hr = p_D3DCompile(src, n, "lensdof.hlsl", defs, NULL, entry, target, (1 << 15) | (1 << 13) /* OPTIMIZATION_LEVEL3 | IEEE_STRICTNESS */, 0, &code, &err);
 	if (err) {
+		/* los avisos (p. ej. groupshared en VS/PS, que se ignora) solo se apuntan si ademas hay error */
 		const char *msg = (const char *)ID3D10Blob_GetBufferPointer(err);
-		if (msg && *msg) slog("compilacion %s: %s", entry, msg);
+		if (FAILED(hr) && msg && *msg) slog("compilacion %s: %s", entry, msg);
 		ID3D10Blob_Release(err);
 	}
 	if (FAILED(hr)) { SAFE_RELEASE(code); slog("compilacion %s: error 0x%08lx", entry, (unsigned long)hr); return NULL; }
