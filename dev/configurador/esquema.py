@@ -35,7 +35,7 @@ AJUSTES = [
         dict(k='vignette', t='num', min=0, max=3, step=0.05, label='Viñeteo', desc='Multiplica el del perfil. 0 = apagado, 1 = como el perfil, 2 = el doble.'),
         dict(k='ca_lateral', t='num', min=0, max=5, step=0.05, label='Aberración cromática lateral', desc='Rojo y azul separados en las esquinas. Multiplica la del perfil.'),
         dict(k='flare', t='num', min=0, max=5, step=0.05, label='Destellos', desc='Fantasmas y raya anamórfica de las luces fuertes. Multiplica los del perfil.'),
-        dict(k='flare_threshold', t='num', min=0.5, max=200, step=0.5, label='Umbral de los destellos', desc='Brillo desde el que una luz da destellos: súbelo si salen con cualquier cosa.'),
+        dict(k='flare_threshold', t='num', min=0.5, max=200, step=0.5, label='Umbral de los destellos', desc='Una luz pequeña da destellos si es este número de veces más brillante que la media de la imagen (el sol y sus reflejos). Súbelo si salen demasiados; bájalo si no salen.'),
         dict(k='breathing', t='num', min=-5, max=5, step=0.1, label='Respiración de foco', desc='Multiplica la del perfil (negativo = al revés). La imagen se amplía un poco al enfocar cerca.'),
         dict(k='breath_near', t='num', min=1, max=1000, step=1, label='Respiración: cerca (m)', desc='Enfocando aquí (o más cerca), la respiración es completa.'),
         dict(k='breath_far', t='num', min=100, max=100000, step=100, label='Respiración: lejos (m)', desc='Enfocando aquí (o más lejos), no hay respiración.'),

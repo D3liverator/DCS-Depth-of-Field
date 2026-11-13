@@ -130,10 +130,11 @@ try:
     # efectos de lente (perfil Anamorfico): sin efectos frente a efectos al doble
     f0, _ = dibujar('fx0', 2, profile='Anamorfico', strength=100, max_radius=5, **sinfx)
     f1, log1 = dibujar('fx1', 2, profile='Anamorfico', strength=100, max_radius=5, vignette=2, ca_lateral=2, flare=2, breathing=2)
+    f2, _ = dibujar('fx2', 2, profile='Anamorfico', strength=100, max_radius=5, vignette=0, ca_lateral=0, flare=2, breathing=0)
     ok('error' not in log1.lower().replace('errores 0', ''), 'efectos: registro sin errores')
     if f0 is not None and f1 is not None:
         ok(np.isfinite(f1).all() and f1.max() > 0, 'efectos: imagen valida')
-        rc = f1[2:22, 2:22].mean() / max(f0[2:22, 2:22].mean(), 1e-3)
+        rc = f1[158:178, 298:318].mean() / max(f0[158:178, 298:318].mean(), 1e-3)   # esquina de abajo a la derecha
         rm = f1[85:95, 140:180].mean() / max(f0[85:95, 140:180].mean(), 1e-3)
         ok(rc < 0.85 and rm > 0.9, 'vineteo: esquinas mas oscuras (%.2f) y el centro casi igual (%.2f)' % (rc, rm))
         # la luz esta en x 256-261, y 36-41: raya horizontal a su izquierda, no encima ni debajo
@@ -141,6 +142,13 @@ try:
         vt = (f1[0:20, 250:268].mean() - f0[0:20, 250:268].mean()) if True else 0
         ok(hz > 3.0, 'raya anamorfica: la luz se alarga en horizontal (+%.1f)' % hz)
         ok(vt < hz * 0.5, 'raya anamorfica: no en vertical (+%.1f)' % vt)
+        # la raya no tiene huecos: a la izquierda de la luz el brillo baja sin saltos
+        prof = (f2[38, 120:250] - f0[38, 120:250]).mean(axis=1)
+        salto = np.abs(np.diff(prof)).max()
+        ok(salto < 6.0, 'raya anamorfica continua (salto maximo %.1f entre pixeles)' % salto)
+        # un reflejo grande y muy claro (como el sol en la cabina) no da destellos: debajo de el no cambia
+        nb = np.abs(f2[50:60, 20:110] - f0[50:60, 20:110]).mean()
+        ok(nb < 8.0, 'un reflejo grande no da destellos (diferencia %.1f)' % nb)
 
         def ancho(img):
             row = img[90]

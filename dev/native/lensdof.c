@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.5.0"
+#define LENSDOF_VERSION "0.5.1"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -112,7 +112,7 @@ static void profDefaults(Profile *p, const char *name) {
 
 static void cfgDefaults(Config *c) {
 	c->enabled = 1; c->debug = 0; c->transpose = 0; c->samples = 64; c->focus_mode = 1; c->focus_area = 0.6f; c->focus_external = 1;
-	c->vignette = 1; c->ca_lateral = 1; c->flare = 1; c->flare_threshold = 8; c->breathing = 1; c->breath_near = 20; c->breath_far = 3000;
+	c->vignette = 1; c->ca_lateral = 1; c->flare = 1; c->flare_threshold = 16; c->breathing = 1; c->breath_near = 20; c->breath_far = 3000;
 	c->fnumber = 4.0f; c->sensor_mm = 36.0f; c->strength = 1.0f; c->max_radius = 1.0f;
 	c->focus_manual = 0.0f; c->focus_smooth = 0.3f; c->focus_max = 20000.0f; c->focus_spread = 0.01f;
 }
@@ -863,23 +863,24 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_CSSetShaderResources(c, 0, 9, nullS);
 		ID3D11DeviceContext_CSSetShader(c, NULL, NULL, 0);
 	}
-	/* 3c. destellos: luces fuertes (g_fl3); fantasmas = luces difuminadas (g_fl3 -> g_fl1 -> g_fl2);
-	   raya en dos pasadas (g_fl3 -> g_fl1 -> g_fl3) */
+	/* 3c. destellos (ver los pasos abajo) */
 	if (P[34] > 1.0e-4f || P[36] > 1.0e-4f) {
 		ID3D11ShaderResourceView *s[8] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, NULL, NULL, NULL, NULL };
 		ID3D11DeviceContext_CSSetShaderResources(c, 0, 8, s);
-		ID3D11UnorderedAccessView *u[3] = { NULL, NULL, g_fl3Uav };
-		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, u, NULL);
-		ID3D11DeviceContext_CSSetShader(c, g_csBright, NULL, 0);
-		ID3D11DeviceContext_Dispatch(c, (hw + 7) / 8, (hh + 7) / 8, 1);
-		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, 3, nullU, NULL);
-		/* pasos: {sombreador, origen, destino, separacion de la raya, direccion del difuminado} */
-		struct { ID3D11ComputeShader *cs; ID3D11ShaderResourceView *src; ID3D11UnorderedAccessView *dst; float step, dir; int on; } st[4] = {
-			{ g_csGBlur, g_fl3Srv, g_fl1Uav, 1.0f, 0.0f, P[36] > 1.0e-4f },
-			{ g_csGBlur, g_fl1Srv, g_fl2Uav, 1.0f, 1.0f, P[36] > 1.0e-4f },
-			{ g_csStreak, g_fl3Srv, g_fl1Uav, 1.0f, 0.0f, P[34] > 1.0e-4f },
-			{ g_csStreak, g_fl1Srv, g_fl3Uav, P[35] * (float)hw / 16.0f, 0.0f, P[34] > 1.0e-4f } };
-		for (int k = 0; k < 4; ++k) {
+		/* pasos: {sombreador, origen (t7), destino, separacion, direccion / suavizado vertical}
+		   entorno: imagen difuminada g_half -> g_fl1 -> g_fl2 (sigma 16 px); luces: g_fl3 (CS_Bright con g_fl2 en t7);
+		   fantasmas: g_fl3 -> g_fl1 -> g_fl2 (sigma 8 px);  raya: g_fl3 -> g_fl1 -> g_fl3 -> g_fl1 */
+		int gh = P[36] > 1.0e-4f, sk = P[34] > 1.0e-4f;
+		struct { ID3D11ComputeShader *cs; ID3D11ShaderResourceView *src; ID3D11UnorderedAccessView *dst; float step, dir; int on; } st[8] = {
+			{ g_csGBlur, g_halfSrv, g_fl1Uav, 4.0f, 0.0f, 1 },
+			{ g_csGBlur, g_fl1Srv, g_fl2Uav, 4.0f, 1.0f, 1 },
+			{ g_csBright, g_fl2Srv, g_fl3Uav, 1.0f, 0.0f, 1 },
+			{ g_csGBlur, g_fl3Srv, g_fl1Uav, 2.0f, 0.0f, gh },
+			{ g_csGBlur, g_fl1Srv, g_fl2Uav, 2.0f, 1.0f, gh },
+			{ g_csStreak, g_fl3Srv, g_fl1Uav, 1.0f, 0.0f, sk },
+			{ g_csStreak, g_fl1Srv, g_fl3Uav, 9.0f, 0.0f, sk },
+			{ g_csStreak, g_fl3Srv, g_fl1Uav, 81.0f, 1.0f, sk } };
+		for (int k = 0; k < 8; ++k) {
 			if (!st[k].on) continue;
 			P[41] = st[k].step < 1.0f ? 1.0f : st[k].step; P[42] = st[k].dir;
 			ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)g_params, 0, NULL, P, 0, 0);
@@ -907,7 +908,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		ID3D11DeviceContext_VSSetShader(c, g_vsFull, NULL, 0);
 		ID3D11DeviceContext_PSSetShader(c, g_psComp, NULL, 0);
-		ID3D11ShaderResourceView *s[9] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, g_bokeh2Srv, g_stencilSrv, NULL, g_fl3Srv, g_fl2Srv };
+		ID3D11ShaderResourceView *s[9] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, g_bokeh2Srv, g_stencilSrv, NULL, g_fl1Srv, g_fl2Srv };
 		ID3D11DeviceContext_PSSetShaderResources(c, 0, 9, s);
 		ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &g_samp);
 		ID3D11DeviceContext_Draw(c, 3, 0);

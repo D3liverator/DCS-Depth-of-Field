@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.5.0
+# DCS-Depth-of-Field v0.5.1
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -113,13 +113,15 @@ Además del desenfoque, cada perfil trae los efectos de su lente sobre toda la i
 
 - **Viñeteo:** las esquinas, más oscuras. Baja al cerrar el diafragma, como en una lente de verdad.
 - **Aberración cromática lateral:** el rojo y el azul se separan un poco hacia las esquinas.
-- **Destellos de las luces fuertes** (sol, reflejos, luces de aterrizaje): *fantasmas*, manchas de color al otro lado
-  del centro de la imagen, y en el perfil Anamorfico, una **raya horizontal** azulada.
+- **Destellos de las luces fuertes:** *fantasmas*, discos suaves con un tinte ligero al otro lado del centro de la
+  imagen, y en el perfil Anamorfico, una **raya horizontal** azulada. Solo los dan las luces pequeñas que son mucho
+  más brillantes que la media de la imagen y que su entorno: el sol y sus reflejos pequeños. El cielo junto al sol,
+  las nubes o un reflejo grande en la cabina no los dan.
 - **Respiración de foco:** la imagen se amplía un poco al enfocar cerca y vuelve al enfocar lejos. Se nota en los
   cambios de enfoque. El enfoque ya va suavizado, así que la respiración también.
 
 Todo se ajusta en `LensDOF.cfg` con un multiplicador por efecto (`vignette`, `ca_lateral`, `flare`, `breathing`):
-0 lo apaga, 1 lo deja como en el perfil y 2 lo dobla. `flare_threshold` decide desde qué brillo una luz da destellos.
+0 lo apaga, 1 lo deja como en el perfil y 2 lo dobla. `flare_threshold` decide cuántas veces más brillante que la media tiene que ser una luz para dar destellos.
 `breath_near` y `breath_far` marcan entre qué distancias respira el foco. Con un perfil en concreto se cambia con sus
 claves en `LensDOF_perfiles.cfg` (ver abajo). Con todos los multiplicadores a 0, lo enfocado no se toca.
 
@@ -167,7 +169,7 @@ pulsar Ctrl+Mayús+F10.
 | `focus_max` | 20000 | Enfoque máximo en metros (al mirar al cielo) |
 | `focus_spread` | 0.01 | Separación de los 5 puntos del centro (fracción del alto de la imagen) |
 | `vignette`, `ca_lateral`, `flare`, `breathing` | 1 | Multiplicadores de los efectos de lente del perfil (0 = apagado) |
-| `flare_threshold` | 8 | Brillo desde el que una luz da destellos (súbelo si salen con cualquier cosa) |
+| `flare_threshold` | 16 | Una luz pequeña da destellos si es N veces más brillante que la media de la imagen (súbelo si salen demasiados) |
 | `breath_near`, `breath_far` | 20, 3000 | Distancias (m) de la respiración de foco: completa enfocando a `breath_near`, nada a `breath_far` |
 | `transpose` | 0 | 1 si la distancia de enfoque sale absurda (orden de las matrices de DCS) |
 

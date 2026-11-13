@@ -42,7 +42,7 @@ static const char *SRC =
 "O PS_Escena(V i) {\n"
 "  if (any(i.uv < rect.xy) || any(i.uv > rect.zw)) discard;\n"
 "  int2 q = int2(i.p.xy) / 4;\n"
-"  float chk = (tint.r > 10.0) ? 1.0 : (((q.x + q.y) & 1) ? 1.0 : 0.15);\n"
+"  float chk = (tint.r > 2.5) ? 1.0 : (((q.x + q.y) & 1) ? 1.0 : 0.15);\n"
 "  O o; o.c = float4(chk * tint, 1); o.d = depth; return o;\n"
 "}\n"
 "#if MS > 1\n"
@@ -170,6 +170,11 @@ int main(int argc, char **argv) {
 		float s2[8] = { 0.30f, 0.40f, 0.62f, 0.62f, depthOf(AVION_M), 0.3f, 0.6f, 1.6f };	/* avion un poco a la izquierda del centro */
 		ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, s2, 0, 0);
 		ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 1 << 3);
+		ID3D11DeviceContext_Draw(c, 3, 0);
+		/* reflejo grande y muy claro arriba a la izquierda (como el sol en la cabina): no debe dar destellos */
+		float s4[8] = { 0.05f, 0.05f, 0.35f, 0.25f, depthOf(FONDO_M), 40.0f, 40.0f, 40.0f };
+		ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, s4, 0, 0);
+		ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 0);
 		ID3D11DeviceContext_Draw(c, 3, 0);
 		/* una luz fuerte lejana arriba a la derecha (para los destellos) */
 		float s3[8] = { 0.80f, 0.20f, 0.815f, 0.227f, depthOf(FONDO_M), 60.0f, 55.0f, 45.0f };

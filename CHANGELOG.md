@@ -3,6 +3,28 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.5.1
+
+Destellos rehechos: en la v0.5.0 salían con cualquier cosa brillante y con muy mala calidad.
+
+- **Qué luces dan destellos:** solo las pequeñas que son mucho más brillantes que la media de la imagen y que su
+  entorno, es decir, el sol y sus reflejos pequeños. El cielo junto al sol, las nubes o un reflejo grande en la cabina ya
+  no los dan.
+- **`flare_threshold` es ahora relativo:** cuántas veces más brillante que la media de la imagen (16 en el paquete),
+  así que no depende de la exposición. El brillo medio se adapta en medio segundo.
+- **Fantasmas:** discos suaves con la forma del diafragma y un tinte ligero, en lugar de manchas de colores saturados
+  con forma de flor.
+- **Raya anamórfica:** continua y suave, sin huecos ni líneas cortadas, y un poco suavizada en vertical.
+- La prueba en Wine incluye ahora un reflejo grande y muy brillante, que no debe dar destellos, y comprueba que la raya
+  no tiene huecos.
+
+Instalar: activa la nueva versión en OvGME. Si guardaste `LensDOF.cfg`, cambia `flare_threshold` a 16: el valor
+antiguo (8) tenía otro significado.
+
+Qué probar: el mismo vuelo de las capturas, recorriendo los perfiles con Ctrl+Mayús+F9. Solo el sol, y sus reflejos
+pequeños en el avión, deberían dar destellos. Si salen demasiados, sube `flare_threshold` (24, 32…); si no salen,
+bájalo (8, 12…).
+
 ## v0.5.0
 
 Configurador HTML.

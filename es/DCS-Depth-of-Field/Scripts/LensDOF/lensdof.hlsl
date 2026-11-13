@@ -97,7 +97,7 @@ cbuffer LensParams : register(b0)
 // Estado que se conserva entre fotogramas (en la GPU):
 //   [0] = (enfoque suavizado m, enfoque buscado m, k, radio de muestreo px completos)
 //   [1] = (distancia minima, distancia maxima, fov rad, 1 si es valido)
-//   [2] = (punto de enfoque x, y en px, origen: 0 centro / 1 modelo / 2 externo / 3 fijo, 0)
+//   [2] = (punto de enfoque x, y en px, origen: 0 centro / 1 modelo / 2 externo / 3 fijo, luminancia media de la imagen)
 // (bufer tipado R32_FLOAT de 12 valores: la lectura de un UAV tipado solo esta garantizada en D3D11 con R32)
 RWBuffer<float> uState : register(u0);
 Buffer<float>   sState : register(t3);
@@ -129,6 +129,8 @@ RWTexture2D<float4> uBokeh : register(u2);
 // tipo de superficie en el stencil de DCS (common/stencil.hlsl): bits 3-5; 1 = modelo
 #define STENCIL_COMPOSITION_MASK  (7 << 3)
 #define STENCIL_COMPOSITION_MODEL (1 << 3)
+
+float lumOf(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
 // ----- Distancias y lente ------------------------------------------------------------------------------
 float distOf(float depth)
@@ -211,6 +213,7 @@ float shapeR(float2 dir, float2 sp)
 groupshared uint gsKey;
 groupshared uint gsDmin, gsDmax;
 groupshared uint gsWinX, gsWinY, gsWinD;
+groupshared float gsLum[FGX * FGY];
 
 [numthreads(FGX, FGY, 1)]
 void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
@@ -228,6 +231,8 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 	float dr = min(distAt(int2(uvR * pSize)), 60000.0);
 	InterlockedMin(gsDmin, asuint(dr));
 	InterlockedMax(gsDmax, asuint(dr));
+	// luminancia de la imagen (media geometrica): el umbral de los destellos va en proporcion a ella
+	gsLum[gi] = log(max(lumOf(tColor.Load(int3(int2(uvR * pSize), 0)).rgb), 1.0e-4));
 
 	// busqueda de modelos (aviones...) en la zona central: 4 puntos por hilo
 	int2 c = int2(pSize * 0.5);
@@ -294,7 +299,12 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 
 	stateSet(0, float4(Sl, target, k, rk));
 	stateSet(1, float4(dmin, dmax, fov, 1.0));
-	stateSet(2, float4(fp, origin, 0.0));
+	float lsum = 0.0;
+	for (uint li = 0; li < FGX * FGY; ++li) lsum += gsLum[li];
+	float lavg = exp(lsum / (float)(FGX * FGY));
+	float lprev = uState[11];
+	if (lprev > 0.0 && lprev < 1.0e6) lavg = exp(lerp(log(lprev), log(lavg), saturate(1.0 - exp(-pDt / 0.5))));	// adaptacion de 0,5 s
+	stateSet(2, float4(fp, origin, lavg));
 }
 
 // ----- CS_Down: media resolucion --------------------------------------------------------------------------
@@ -348,7 +358,6 @@ void CS_Pre(uint3 id : SV_DispatchThreadID)
 	uBokeh[id.xy] = float4(acc / wsum, c.a);
 }
 
-float lumOf(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
 float2 mirrorHalf(float2 q)
 {
@@ -433,52 +442,66 @@ void CS_Filter(uint3 id : SV_DispatchThreadID)
 	uBokeh[id.xy] = acc / wsum;
 }
 
-// ----- Destellos: luces fuertes y raya horizontal ------------------------------------------------------------
-float3 brightOf(float3 c)
+// ----- Destellos: luces fuertes, raya horizontal y fantasmas ---------------------------------------------------
+// Solo dan destellos las luces pequenas y mucho mas brillantes que la imagen: lo que pasa de eFlareThr veces su
+// luminancia media Y destaca sobre su entorno (la imagen difuminada, sigma 16 px de media resolucion, en t7). El sol y
+// sus reflejos pequenos si; el cielo junto al sol, las nubes o un reflejo grande en la cabina, no.
+float3 brightOf(float3 c, float around)
 {
+	float thr = eFlareThr * max(stateAt(2).w, 1.0e-3);
 	float l = lumOf(c);
-	float k = saturate((l - eFlareThr) / max(eFlareThr, 1.0e-3));	// rodilla suave
-	return c * k * k;
+	float e = max(l - 4.0 * around, 0.0);			// lo que destaca sobre el entorno (bordes y esquinas de lo grande, no)
+	float k = saturate((e - thr) / thr);			// rodilla suave hasta 2 veces el umbral
+	return c * (e / max(l, 1.0e-4)) * k * k / (1.0 + e / (thr * 50.0));	// las luces enormes no se comen la imagen
 }
 
 [numthreads(8, 8, 1)]
 void CS_Bright(uint3 id : SV_DispatchThreadID)
 {
 	if (any(id.xy >= (uint2)pHalf)) return;
-	uBokeh[id.xy] = float4(brightOf(tHalf.Load(int3(id.xy, 0)).rgb), 1.0);
+	float around = lumOf(tFlare.Load(int3(id.xy, 0)).rgb);
+	uBokeh[id.xy] = float4(brightOf(tHalf.Load(int3(id.xy, 0)).rgb, around), 1.0);
 }
 
-// raya: 16 tomas a cada lado con separacion eStreakStep (primera pasada 1 px, segunda mas larga: cubre todo el largo)
+// raya: tres pasadas de 17 tomas con separacion eStreakStep (1, 9 y 81 px): cubre hasta 720 px sin huecos. Caida
+// exponencial con el largo eStreakLen. En la ultima pasada (eBlurDir = 1) se suaviza un poco en vertical.
 [numthreads(8, 8, 1)]
 void CS_Streak(uint3 id : SV_DispatchThreadID)
 {
 	if (any(id.xy >= (uint2)pHalf)) return;
 	float stepPx = max(eStreakStep, 1.0);
-	float len = max(eStreakLen * pHalf.x, 1.0);
+	float len = max(eStreakLen * pHalf.x, 2.0);
+	int2 lim = int2(pHalf) - 1;
 	float3 acc = 0;
 	float wsum = 0;
-	[unroll] for (int k = -16; k <= 16; ++k) {
+	[unroll] for (int k = -8; k <= 8; ++k) {
 		float dx = (float)k * stepPx;
-		float w = exp(-abs(dx) / (len * 0.25));
-		int2 q = int2(clamp((int)id.x + (int)dx, 0, (int)pHalf.x - 1), id.y);
-		acc += tFlare.Load(int3(q, 0)).rgb * w;
+		// tienda de semiancho 9 tomas: con la pasada siguiente (9 veces mas separada) suma constante, sin ondas
+		float w = (1.0 - abs((float)k) / 9.0) * exp(-abs(dx) / (len * 0.35));
+		int qx = clamp((int)id.x + (int)dx, 0, lim.x);
+		float3 c = tFlare.Load(int3(qx, id.y, 0)).rgb;
+		if (eBlurDir > 0.5) {
+			c = c * 0.5 + (tFlare.Load(int3(qx, max((int)id.y - 1, 0), 0)).rgb + tFlare.Load(int3(qx, min((int)id.y + 1, lim.y), 0)).rgb) * 0.25;
+		}
+		acc += c * w;
 		wsum += w;
 	}
 	uBokeh[id.xy] = float4(acc / wsum, 1.0);
 }
 
-// difuminado gaussiano de 17 tomas (sigma 4 px de media resolucion) en la direccion eBlurDir
+// difuminado gaussiano de 17 tomas separadas eStreakStep px (sigma = 4 x separacion) en la direccion eBlurDir
 [numthreads(8, 8, 1)]
 void CS_GBlur(uint3 id : SV_DispatchThreadID)
 {
 	if (any(id.xy >= (uint2)pHalf)) return;
 	int2 d = (eBlurDir > 0.5) ? int2(0, 1) : int2(1, 0);
+	int st = max((int)eStreakStep, 1);
 	int2 lim = int2(pHalf) - 1;
 	float3 acc = 0;
 	float wsum = 0;
 	[unroll] for (int k = -8; k <= 8; ++k) {
 		float w = exp(-(float)(k * k) / 32.0);
-		acc += tFlare.Load(int3(clamp(int2(id.xy) + d * k, int2(0, 0), lim), 0)).rgb * w;
+		acc += tFlare.Load(int3(clamp(int2(id.xy) + d * k * st, int2(0, 0), lim), 0)).rgb * w;
 		wsum += w;
 	}
 	uBokeh[id.xy] = float4(acc / wsum, 1.0);
@@ -551,26 +574,31 @@ float breathScale(float S)
 	return 1.0 + eBreath * g;
 }
 
-// fantasmas: reflejos de las luces fuertes en el lado opuesto del centro, cada uno con su escala y color
+// fantasmas: reflejos de las luces fuertes al otro lado del centro. Cada uno es un disco suave con la forma del
+// diafragma (16 tomas sobre las luces ya difuminadas), de tamano propio y con un tinte suave.
 float3 ghostsAt(float2 uv)
 {
-	static const float4 G[4] = { float4(-0.6, 0.9, 0.6, 0.3), float4(-1.2, 0.4, 0.9, 0.6), float4(0.45, 1.0, 0.5, 0.9), float4(-2.0, 0.7, 0.4, 1.0) };
+	// x = escala del reflejo (negativa: al otro lado del centro), y = radio (fraccion del ancho), zw = tinte (r, b)
+	static const float4 G[4] = { float4(-0.55, 0.016, 1.00, 0.80), float4(-1.15, 0.028, 0.80, 1.00),
+	                             float4(0.40, 0.010, 0.95, 0.90), float4(-1.80, 0.040, 1.00, 0.95) };
+	float aspect = pSize.x / pSize.y;
 	float3 acc = 0;
 	[unroll] for (int k = 0; k < 4; ++k) {
-		float2 q = 0.5 + (uv - 0.5) * G[k].x;
-		if (any(q < 0.0) || any(q > 1.0)) continue;
+		float2 q = 0.5 + (uv - 0.5) / G[k].x;				// de donde viene la luz que se refleja aqui
+		if (any(q < -0.1) || any(q > 1.1)) continue;
 		float2 dq = (q - 0.5) * 2.0;
-		float fade = saturate(1.0 - dot(dq, dq) * 0.5);
-		// cada fantasma es una mancha suave (luces fuertes difuminadas), mas grande cuanto mas lejos del centro se refleja
-		float rad = 0.006 * abs(G[k].x);
-		float3 g = tGhost.SampleLevel(sLinear, q, 0).rgb * 2.0;
-		[unroll] for (int j = 0; j < 6; ++j) {
-			float a = (float)j * 1.047198;
-			g += tGhost.SampleLevel(sLinear, q + float2(cos(a), sin(a) * pSize.x / pSize.y) * rad, 0).rgb;
+		float fade = saturate(1.0 - dot(dq, dq) * 0.35);
+		float3 g = 0;
+		[unroll] for (int j = 0; j < 16; ++j) {
+			float fj = (float)j + 0.5;
+			float r = sqrt(fj / 16.0) * G[k].y;
+			float a = fj * 2.39996323;
+			g += tGhost.SampleLevel(sLinear, q + float2(cos(a), sin(a) * aspect) * r, 0).rgb;
 		}
-		acc += g * 0.125 * 6.0 * G[k].yzw * fade;
+		float3 tint = float3(G[k].z, 0.92, G[k].w);
+		acc += g / 16.0 * tint * fade;
 	}
-	return acc * 0.25;
+	return acc;
 }
 
 float4 PS_Composite(VSOut i) : SV_Target0
