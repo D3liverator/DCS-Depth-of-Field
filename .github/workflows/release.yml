@@ -1,0 +1,57 @@
+# Publica una Release al subir un tag vX.Y.Z o X.Y.Z (con o sin "v"): crea el zip con dev/release.sh y usa como notas la
+# entrada de CHANGELOG.md. Si la Release ya existe (creada a mano desde la web), le pone el titulo y las notas y le adjunta
+# el zip.
+# A mano (Actions -> Release -> Run workflow): publica una version nueva (crea el tag en el commit de la rama elegida) o
+# rehace la Release de un tag ya publicado. Con "solo notas" solo cambia el
+# titulo y las notas (sacadas del CHANGELOG de la rama elegida) y deja el zip que tenga; sirve para versiones antiguas.
+name: Release
+on:
+  push:
+    tags: ['v[0-9]*', '[0-9]*']
+  workflow_dispatch:          # se construye desde la rama elegida (normalmente main)
+    inputs:
+      tag:
+        description: 'Tag de la version (p. ej. v0.1.0 o 0.1.0)'
+        required: true
+      solo_notas:
+        description: 'Solo titulo y notas (no rehace el zip)'
+        type: boolean
+        default: false
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      SOLO_NOTAS: ${{ github.event.inputs.solo_notas == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Notas
+        run: |
+          T="${{ github.event.inputs.tag || github.ref_name }}"; V="${T#v}"
+          echo "TAG=$T" >> "$GITHUB_ENV"; echo "V=$V" >> "$GITHUB_ENV"
+          # la seccion "## vX.Y.Z" de CHANGELOG.md, con cada parrafo y cada punto en una linea (GitHub respeta los saltos)
+          python3 dev/notas_release.py "$V" CHANGELOG.md > notas.md
+          cat notas.md
+      - name: Herramientas
+        if: env.SOLO_NOTAS != 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lua5.1 zip
+      - name: Crear el paquete
+        if: env.SOLO_NOTAS != 'true'
+        run: sh dev/release.sh "$V" --sin-pruebas
+      - name: Publicar la Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Z="dist/DCS-Depth-of-Field_v${V}_ES.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "DCS-Depth-of-Field v$V" --notes-file notas.md
+            if [ "$SOLO_NOTAS" != "true" ]; then gh release upload "$TAG" "$Z" --clobber; fi
+          elif [ "$SOLO_NOTAS" = "true" ]; then
+            echo "No existe la Release $TAG"; exit 1
+          elif git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "$Z" --title "DCS-Depth-of-Field v$V" --notes-file notas.md --verify-tag
+          else
+            # tag nuevo (lanzado a mano o desde una sesion de Claude, que no puede subir tags): se crea en el commit construido
+            gh release create "$TAG" "$Z" --title "DCS-Depth-of-Field v$V" --notes-file notas.md --target "$GITHUB_SHA"
+          fi

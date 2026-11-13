@@ -1,0 +1,12 @@
+# Paquetes generados para las Releases
+*.zip
+
+# Archivos de sistema
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Salidas de dev/release.sh y de las pruebas
+dist/
+__pycache__/
+*.pyc

@@ -1,0 +1,3 @@
+# Los .cmd y .bat se guardan con finales de línea de Windows (CRLF) tal cual
+*.cmd -text
+*.bat -text
