@@ -5,7 +5,7 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
 
 ## Repos relacionados
 
-- **Este repo** (`D3liverator/DCS-Depht-of-Field`, privado) es donde se trabaja: se modifica, se versiona y se publica.
+- **Este repo** (`D3liverator/DCS-Depth-of-Field`, privado) es donde se trabaja: se modifica, se versiona y se publica.
 - `D3liverator/DCS-Camera6DOF`, `D3liverator/DCS-Smoke-Mod` y `D3liverator/OBS-DCS-Streaming-tools` se pueden consultar
   como referencia, pero desde aquí **no** se hacen commits, ramas, tags ni pushes en ellos salvo que el usuario lo pida.
 
@@ -40,15 +40,15 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
    `dist/DCS-Depth-of-Field_vX.Y.Z_ES.zip`; `dist/` no se versiona).
 4. Commit en `main` con mensaje `vX.Y.Z: resumen` y push de la rama. **Desde las sesiones de Claude no se pueden subir tags**
    (git y la API devuelven 403): la versión se publica lanzando el workflow, que crea el tag en el último commit de `main`:
-   `gh api --method POST repos/D3liverator/DCS-Depht-of-Field/actions/workflows/release.yml/dispatches -f ref=main -f 'inputs[tag]=vX.Y.Z'`.
+   `gh api --method POST repos/D3liverator/DCS-Depth-of-Field/actions/workflows/release.yml/dispatches -f ref=main -f 'inputs[tag]=vX.Y.Z'`.
    (Si el usuario sube el tag él mismo o crea la Release desde la web, el workflow también se lanza solo.)
 5. La Release la crea **GitHub Actions** (`.github/workflows/release.yml`) al lanzarlo o al llegar el tag (con o sin `v`),
    con el zip y la sección `## vX.Y.Z` del CHANGELOG como notas. Desde las sesiones de Claude no se pueden crear Releases
    por la API y `gh` solo funciona por REST (`gh api`); para comprobar que se publicó:
-   `gh api repos/D3liverator/DCS-Depht-of-Field/releases/tags/vX.Y.Z --jq '.html_url, .assets[].name'` y, si no aparece,
-   `gh api repos/D3liverator/DCS-Depht-of-Field/actions/runs --jq '.workflow_runs[0] | .status, .conclusion, .html_url'`.
+   `gh api repos/D3liverator/DCS-Depth-of-Field/releases/tags/vX.Y.Z --jq '.html_url, .assets[].name'` y, si no aparece,
+   `gh api repos/D3liverator/DCS-Depth-of-Field/actions/runs --jq '.workflow_runs[0] | .status, .conclusion, .html_url'`.
    Para rehacer la Release de un tag ya publicado: `gh api --method POST
-   repos/D3liverator/DCS-Depht-of-Field/actions/workflows/release.yml/dispatches -f ref=main -f 'inputs[tag]=vX.Y.Z'`
+   repos/D3liverator/DCS-Depth-of-Field/actions/workflows/release.yml/dispatches -f ref=main -f 'inputs[tag]=vX.Y.Z'`
    (se construye desde `main`, así que solo vale para la versión actual). Para cambiar solo el título y las notas de una
    versión antigua, sin tocar su zip: lo mismo con `-f 'inputs[solo_notas]=true'`. Las notas salen de
    `dev/notas_release.py` (la sección del CHANGELOG con cada párrafo en una línea: GitHub respeta los saltos de línea).
