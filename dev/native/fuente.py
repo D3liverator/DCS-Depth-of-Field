@@ -34,6 +34,11 @@ def bloque():
 def main():
     s = open(HLSL, newline='').read()
     a, b = s.index('// FUENTE-INICIO'), s.index('// FUENTE-FIN') + len('// FUENTE-FIN')
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        print('aviso: falta Pillow; no se comprueba la fuente')
+        return 0
     if not os.path.isfile(TTF):
         print('aviso: falta %s; no se regenera la fuente' % TTF)
         return 0
