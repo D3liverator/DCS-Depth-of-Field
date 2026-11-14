@@ -111,6 +111,7 @@ try:
         if en:
             log = open(os.path.join(sg, 'Logs', 'LensDOF.log')).read()
             ok('error' not in log.lower().replace('errores 0', ''), 'registro sin errores')
+            ok(re.search(r'historial: .*la imagen se movio 0\.0 px', log) is not None, 'registro: estado del historial (camara quieta)')
             ok(re.search(r'shaders compilados \(MSAA 1\)', log) is not None, 'los shaders compilan con d3dcompiler_47')
             ok('tone mapping: HDR en t0, LUT en t4' in log, 'tone mapping encontrado (HDR en t0, LUT en t4)')
             m = re.search(r'tone mapping visto (\d+), LensDOF aplicado (\d+)', log)
@@ -225,6 +226,19 @@ try:
         xe = int(0.35 * 640)
         ala, avion, borde = gz[xe - 60:xe - 45].mean(), gz[400:500].mean(), gz[xe + 2:xe + 6].mean()
         ok(borde > avion + 0.3 * (ala - avion), 'el desenfoque de lo muy cercano se extiende sobre lo que esta apenas delante del enfoque (%.0f entre %.0f y %.0f)' % (borde, avion, ala))
+
+    # historial (v0.10): la camara se desliza y el ala (muy cerca) va tapando una marca verde; con el historial, detras
+    # del borde borroso del ala se ve la marca (lo que habia de verdad); sin el, el color de lo de al lado (rojo)
+    eh = dict(ef, LENSDOF_CAMARA='1')
+    h1, lgh = dibujar('hist1', 2.5, entorno=eh, profile='Moderno', focus_manual=34, strength=6, max_radius=5, history=1, **sinfx)
+    h0, _ = dibujar('hist0', 2.5, entorno=eh, profile='Moderno', focus_manual=34, strength=6, max_radius=5, history=0, **sinfx)
+    ok('error' not in lgh.lower().replace('errores 0', ''), 'historial: registro sin errores')
+    if h1 is not None and h0 is not None:
+        gr = lambda im: float((im[int(0.82 * 360):int(0.88 * 360), int(0.45 * 640):int(0.47 * 640), 1]
+                               - im[int(0.82 * 360):int(0.88 * 360), int(0.45 * 640):int(0.47 * 640), 0]).mean())
+        ok(gr(h1) > gr(h0) + 8, 'historial: detras del borde de lo cercano se ve lo que habia (verde - rojo %.1f frente a %.1f)' % (gr(h1), gr(h0)))
+        lejos = np.abs(h1[40:200, 300:640] - h0[40:200, 300:640]).mean()
+        ok(lejos < 0.5, 'historial: el resto de la imagen no cambia (%.2f)' % lejos)
 
     # catadioptrico (v0.9): las luces desenfocadas son rosquillas (zonas oscuras rodeadas de luz); sin espejo, discos llenos
     c1, _ = dibujar('cata1', 2, entorno=en, profile='Catadioptrico 500', **lu)

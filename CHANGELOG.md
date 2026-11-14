@@ -3,6 +3,27 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.0
+
+- **Memoria de lo tapado** (`history = 1`): el mod guarda lo que se vio en cada sitio en los fotogramas anteriores y lo
+  recoloca en el actual con el movimiento de la cámara que da DCS. Cuando algo muy cercano y desenfocado tapa una
+  parte de la escena que se vio hace un momento, detrás de su borde borroso se pone **lo que había de verdad**, en vez
+  de un fondo inventado con lo de alrededor. Se guarda en dos capas (lo que no está delante del enfoque y lo que no
+  está muy delante) y se va olvidando en unos segundos.
+- El registro dice cada 10 s qué parte de lo tapado se había visto antes y cuánto se movió la imagen.
+
+Límites: con la cámara quieta desde el principio no hay nada que recordar; lo que se mueve por sí mismo detrás (un
+avión rodando) puede quedar unos segundos como estaba; con la cámara quieta y sin historial sigue el relleno de antes.
+No está probado en DCS: depende de que DCS dé bien el movimiento de la cámara (`gPrevFrameTransform`).
+
+Instalar: activa la nueva versión en OvGME (cambian `lensdof.dll`, `lensdof.hlsl` y `LensDOF.cfg`: clave `history`).
+
+Qué probar:
+- La toma de la fila de personas moviendo la cámara a lo largo: detrás de los bordes de las personas cercanas debe
+  verse lo de detrás bien colocado. Si ves estelas, dobles o trozos fuera de sitio, prueba `history = 0` y dime.
+- Mándame el `LensDOF.log`: la línea `historial: N % ... la imagen se movio X px` dice si DCS da el movimiento (con la
+  cámara en movimiento X debe ser mayor que 0) y el `GPU … ms`.
+
 ## v0.9.2
 
 Más arreglos en lo que está **delante del enfoque**, vistos en el vídeo de la fila de personas:

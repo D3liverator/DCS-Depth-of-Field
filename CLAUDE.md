@@ -52,7 +52,7 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   negra), resuelve el HDR, y lanza `CS_Focus` → `CS_Down` → `CS_Pre` (+ `GenerateMips`) → `CS_TileMax` →
   `CS_TileDilate` → `CS_Bokeh` → `CS_Filter` → (destellos: `CS_GBlur` ×2 entorno → `CS_Bright` → `CS_SunReduce` →
   `CS_Streak` ×3) → `PS_Composite` (que descarta lo enfocado para no tocar las muestras MSAA de DCS). Guarda y restaura
-  las ranuras t0-t14 y u0-u5 (`SB_SRV`, `SB_UAV`). Datos de la vista: cbuffer `cPerView` en b7 (copia de
+  las ranuras t0-t18 y u0-u7 (`SB_SRV`, `SB_UAV`). Datos de la vista: cbuffer `cPerView` en b7 (copia de
   `context.hlsl`; `gNearFarFovZoom.z` = FOV horizontal en rad).
 - Desenfoque en dos capas (v0.6), a media resolución: `CS_Pre` escribe tres capas premultiplicadas (detrás del enfoque,
   delante y «todo lo que no está delante») como nivel 0 de tres pirámides (`g_pyr`, `GenerateMips`). El **fondo** recoge
@@ -104,6 +104,14 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   según `coating`. Van en el cbuffer b1 (`FlareParams`, 136 floats) y los dibuja `flareAt()` con el velo y la estrella.
   El configurador lleva una copia en JS (`ghostsOf`, `OPT`): **si cambia una, cambiar la otra**. La ganancia de los
   fantasmas (raíz de la física, atenuando los grandes) está sin calibrar con DCS.
+- Historial (v0.10, `history`): `CS_Hist` (tras `CS_Down`) guarda en `g_hist[actual]` dos capas a media resolución, A (lo
+  que no está delante: CoC > -1 px) y B (lo que no está muy delante: > -8 px), con color (a = vigencia, cae con el
+  tiempo) y profundidad (RG32F). Donde el punto actual sí está delante busca lo de detrás en `g_hist[anterior]`
+  (`histFind`: supone una profundidad, la lleva al fotograma anterior con `gPrevFrameTransform` —proyección actual →
+  anterior, como `TemporalAA.fx` de DCS— y corrige 3 veces; se acepta si la profundidad casa al 3 %). `CS_Pre` lo
+  añade a `uBack` / `uBack2` y `CS_Bokeh` empieza la búsqueda en la pirámide en el nivel de su desenfoque. Ranuras
+  t16-t18 y u7. `CS_HistStat` deja en `uState[26..28]` puntos de delante, con historial y px de movimiento (registro).
+  No está en el simulador; prueba en Wine con `LENSDOF_CAMARA=1` (escena `fila`). Sin confirmar en DCS.
 - Catadióptrico (v0.9): `obstruction` (b0 float 47, `lObstruct`) apaga el centro del disco dentro de `discW()` (shader,
   simulador y configurador) y `fixed` deja el número f en `fopen` (`fEffOf`, `apertureStep`).
 - Transiciones (v0.7): `animStart` / `animTick` (lista `g_anim`) llevan un ajuste numérico a su valor en `s` segundos

@@ -120,7 +120,7 @@ cbuffer FlareParams : register(b1)
 	float  fStarLen;		// largo de sus puntas (fraccion del ancho)
 	float  fGhostSqueeze;	// anamorfico: fantasmas alargados en horizontal
 	float  fSprites;		// 1 = las luces puntuales se salpican con su disco (CS_SprPick + PS_Spr)
-	float  fPad;
+	float  fHistory;		// 1 = lo que tapa el primer plano se toma de los fotogramas anteriores (CS_Hist)
 	float4 gA[MAX_GHOSTS];	// k (centro = k x posicion de la luz respecto al centro), radio, k del recorte, radio del recorte
 	float4 gB[MAX_GHOSTS];	// color e intensidad
 };
@@ -172,6 +172,12 @@ RWTexture2D<float4> uNear  : register(u3);
 RWTexture2D<float4> uBack  : register(u4);
 RWTexture2D<float>  uTile  : register(u5);
 RWTexture2D<float4> uBack2 : register(u6);
+// historial (v0.10): lo ultimo que se vio en cada sitio que no estaba delante, recolocado cada fotograma con
+// gPrevFrameTransform. A = lo que no esta delante (CoC > -1 px); B = lo que no esta muy delante (CoC > -8 px)
+Texture2D<float4> tHistA : register(t16);	// rgb, a = vigencia (1 recien visto; baja con el tiempo)
+Texture2D<float4> tHistB : register(t17);
+Texture2D<float2> tHistD : register(t18);	// profundidad de A (r) y de B (g)
+RWTexture2D<float2> uHistD : register(u7);
 
 // tipo de superficie en el stencil de DCS (common/stencil.hlsl): bits 3-5; 1 = modelo
 #define STENCIL_COMPOSITION_MASK  (7 << 3)
@@ -601,7 +607,121 @@ float4 PS_Spr(SprOut i) : SV_Target0
 	return float4(v, 1.0);
 }
 
-// ----- CS_Pre: las tres capas premultiplicadas (nivel 0 de las piramides; la DLL hace luego GenerateMips) ----------
+// ----- Historial: lo que hay detras del primer plano, visto en fotogramas anteriores -----------------------------
+float4 prevClipOf(float2 ndc, float z)
+{
+#ifdef C6_TRANSPOSE
+	return mul(gPrevFrameTransform, float4(ndc, z, 1));
+#else
+	return mul(float4(ndc, z, 1), gPrevFrameTransform);
+#endif
+}
+
+float4 histColAt(int2 q, int layer)
+{
+	if (layer == 0) return tHistA.Load(int3(q, 0));
+	return tHistB.Load(int3(q, 0));
+}
+
+// Busca en el historial del fotograma anterior lo que hay ahora detras del punto p (media resolucion), que esta a dc
+// metros: supone una profundidad, mira donde estaba ese punto en el fotograma anterior y corrige con la que hay alli.
+bool histFind(int2 p, float dc, int layer, out float4 col, out float zOut)
+{
+	col = 0; zOut = 0;
+	int2 lim = int2(pHalf) - 1;
+	float2 ndc = float2((p.x + 0.5) / pHalf.x * 2.0 - 1.0, 1.0 - (p.y + 0.5) / pHalf.y * 2.0);
+	static const int2 DIR[8] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
+	float z = 0.0;
+	bool have = false;
+	[loop] for (int k = 0; k < 17; ++k) {
+		if (have) break;
+		int r = (k == 0) ? 0 : ((k <= 8) ? 6 : 18);
+		int2 q = clamp(p + DIR[(k + 7) % 8] * r, int2(0, 0), lim);
+		if (histColAt(q, layer).a > 0.05) {
+			float hz = tHistD.Load(int3(q, 0))[layer];
+			if (distOf(hz) > dc * 1.05) { z = hz; have = true; }
+		}
+	}
+	if (!have) return false;
+	bool ok = true;
+	float4 hc = 0;
+	float hz2 = 0.0, pz = 0.0;
+	[unroll] for (int it = 0; it < 3; ++it) {
+		if (ok) {
+			float4 pc = prevClipOf(ndc, z);
+			if (!(abs(pc.w) > 1.0e-9)) ok = false;
+			else {
+				float3 pn = pc.xyz / pc.w;
+				float2 quv = float2(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
+				if (!(quv.x >= 0.0 && quv.x < 1.0 && quv.y >= 0.0 && quv.y < 1.0)) ok = false;
+				else {
+					int2 qi = min(int2(quv * pHalf), lim);
+					hc = histColAt(qi, layer);
+					hz2 = tHistD.Load(int3(qi, 0))[layer];
+					pz = pn.z;
+					if (hc.a <= 0.05) ok = false;
+					else if (it < 2) z += hz2 - pz;
+				}
+			}
+		}
+	}
+	if (!ok) return false;
+	float dh = distOf(hz2);
+	if (abs(dh - distOf(pz)) > 0.03 * dh) return false;		// lo que habia alli no es lo que buscamos
+	if (!(distOf(z) > dc * 1.05)) return false;				// no esta detras
+	col = hc; zOut = z;
+	return true;
+}
+
+[numthreads(8, 8, 1)]
+void CS_Hist(uint3 id : SV_DispatchThreadID)
+{
+	if (any(id.xy >= (uint2)pHalf)) return;
+	int2 p = int2(id.xy);
+	float4 c = tHalf.Load(int3(p, 0));
+	float s = c.a * 0.5;
+	// profundidad del bloque: la mas lejana (lo que se guarda es fondo) y la distancia mas cercana (lo que tapa)
+	float zf = 0.0, df = -1.0, dn = 1.0e9;
+	[unroll] for (int j = 0; j < 4; ++j) {
+		float z = loadDepth(clampPx(p * 2 + int2(j & 1, j >> 1)));
+		float d = distOf(z);
+		if (d > df) { df = d; zf = z; }
+		dn = min(dn, d);
+	}
+	float fade = exp(-pDt / 6.0);
+	float4 oA = 0, oB = 0, h;
+	float2 oD = 0;
+	float z1;
+	if (s > -1.0) { oA = float4(c.rgb, 1.0); oD.x = zf; }
+	else if (histFind(p, dn, 0, h, z1)) { oA = float4(h.rgb, h.a * fade); oD.x = z1; }
+	if (s > -8.0) { oB = float4(c.rgb, 1.0); oD.y = zf; }
+	else if (histFind(p, dn, 1, h, z1)) { oB = float4(h.rgb, h.a * fade); oD.y = z1; }
+	uBokeh[id.xy] = oA;
+	uNear[id.xy] = oB;
+	uHistD[id.xy] = oD;
+}
+
+// cuanto de lo tapado tiene historial (para el registro): uState[26] puntos de delante, [27] con historial, [28] px que
+// se ha movido el centro de la imagen desde el fotograma anterior
+[numthreads(1, 1, 1)]
+void CS_HistStat(uint3 id : SV_DispatchThreadID)
+{
+	float n = 0.0, v = 0.0;
+	[loop] for (int gy = 0; gy < 27; ++gy) {
+		[loop] for (int gx = 0; gx < 48; ++gx) {
+			int2 p = int2((float2(gx, gy) + 0.5) / float2(48.0, 27.0) * pHalf);
+			if (tHalf.Load(int3(p, 0)).a * 0.5 < -1.0) {
+				n += 1.0;
+				if (tHistA.Load(int3(p, 0)).a > 0.05) v += 1.0;
+			}
+		}
+	}
+	float4 pc = prevClipOf(float2(0.0, 0.0), loadDepth(clampPx(int2(pSize) / 2)));
+	float mv = (abs(pc.w) > 1.0e-9) ? length(pc.xy / pc.w * 0.5 * pSize) : -1.0;
+	uState[26] = n; uState[27] = v; uState[28] = mv;
+}
+
+// ----- CS_Pre: las capas premultiplicadas (nivel 0 de las piramides; la DLL hace luego GenerateMips) ----------
 [numthreads(8, 8, 1)]
 void CS_Pre(uint3 id : SV_DispatchThreadID)
 {
@@ -634,10 +754,30 @@ void CS_Pre(uint3 id : SV_DispatchThreadID)
 	float wb = 1.0 - smooth01(1.0, 3.0, -s);
 	uBokeh[id.xy] = float4(c.rgb * wf, wf);
 	uNear[id.xy] = float4(c.rgb * wn, wn);
-	uBack[id.xy] = float4(c.rgb * wb, wb);
 	// y para lo muy desenfocado (franja de mas de 12 px): detras se ve tambien lo que esta delante pero bastante menos
 	float wb2 = 1.0 - smooth01(8.0, 12.0, -s);
-	uBack2[id.xy] = float4(c.rgb * wb2, wb2);
+	float4 bk = float4(c.rgb * wb, wb), bk2 = float4(c.rgb * wb2, wb2);
+	if (fHistory > 0.5 && wb2 < 1.0) {
+		// donde este punto tapa, lo que se vio alli en fotogramas anteriores (si sigue siendo "lo de detras")
+		float2 hz = tHistD.Load(int3(id.xy, 0));
+		float2 fp = float2(id.xy) * 2.0 + 1.0;
+		float4 st = stateAt(0);
+		float maxR = maxRadiusPx();
+		float4 hA = tHistA.Load(int3(id.xy, 0));
+		if (wb < 1.0 && hA.a > 0.05) {
+			float sh = cocAt(distOf(hz.x), fp, st.x, st.z, maxR) * 0.5;
+			float w = (1.0 - wb) * (1.0 - smooth01(1.0, 3.0, -sh)) * smooth01(0.05, 0.3, hA.a);
+			bk += float4(hA.rgb * w, w);
+		}
+		float4 hB = tHistB.Load(int3(id.xy, 0));
+		if (hB.a > 0.05) {
+			float sh = cocAt(distOf(hz.y), fp, st.x, st.z, maxR) * 0.5;
+			float w = (1.0 - wb2) * (1.0 - smooth01(8.0, 12.0, -sh)) * smooth01(0.05, 0.3, hB.a);
+			bk2 += float4(hB.rgb * w, w);
+		}
+	}
+	uBack[id.xy] = bk;
+	uBack2[id.xy] = bk2;
 }
 
 // ----- CS_TileMax: radio maximo del primer plano en cada mosaico de TILE x TILE ----------------------------------
@@ -729,7 +869,17 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 		// como un cable, es el fondo de al lado, casi nitido; una superficie apenas desenfocada no se emborrona por
 		// tener cerca algo muy desenfocado
 		int lmax = (int)ceil(log2(max(-s, 1.0))) + 1;
-		[loop] for (int l = 0; l <= lmax; ++l) {
+		int l0 = 0;
+		if (fHistory > 0.5) {
+			// lo de detras tomado del historial se ve con su propio desenfoque
+			int layer = (s <= -12.0) ? 1 : 0;
+			if (histColAt(int2(id.xy), layer).a > 0.3) {
+				float4 st0 = stateAt(0);
+				float sh = cocAt(distOf(tHistD.Load(int3(id.xy, 0))[layer]), float2(id.xy) * 2.0 + 1.0, st0.x, st0.z, maxRadiusPx()) * 0.5;
+				l0 = min((int)floor(log2(max(abs(sh), 1.0))), lmax);
+			}
+		}
+		[loop] for (int l = l0; l <= lmax; ++l) {
 			float4 B;
 			if (s <= -12.0) B = tBackP2.SampleLevel(sLinear, uv0, (float)l);
 			else B = tBackP.SampleLevel(sLinear, uv0, (float)l);
