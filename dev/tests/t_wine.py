@@ -101,7 +101,7 @@ try:
         return img, open(os.path.join(sg, 'Logs', 'LensDOF.log')).read()
 
     for en, secs in ((0, 2), (1, 11)):
-        sg = sandbox('d3d%d' % en, enabled=en, strength=100, max_radius=5, **sinfx)
+        sg = sandbox('d3d%d' % en, enabled=en, strength=100, max_radius=5, history=1, **sinfx)
         raw = os.path.join(sg, 'img.raw')
         r = subprocess.run(['xvfb-run', '-a', 'wine', exe, winpath(os.path.join(sg, 'Scripts', 'LensDOF')), '1', winpath(raw),
                             str(secs)], cwd=sg, env=ENV, capture_output=True, text=True, timeout=300)

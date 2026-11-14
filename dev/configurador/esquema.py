@@ -22,7 +22,7 @@ AJUSTES = [
         dict(k='strength', t='num', min=0, max=20, step=0.05, label='Fuerza', desc='Multiplicador artístico: 1 = lente real. A las distancias de un airshow la lente real desenfoca poco: súbela para exagerar.'),
         dict(k='max_radius', t='num', min=0.1, max=10, step=0.1, label='Radio máximo (%)', desc='Tope del desenfoque, en % del ancho de la imagen (hasta 10).'),
         dict(k='samples', t='int', min=8, max=256, step=8, label='Muestras del bokeh', desc='Calidad frente a coste en la GPU. Con discos grandes se usan hasta el triple.'),
-        dict(k='history', t='bool', label='Memoria de lo tapado', desc='Detrás del borde borroso de lo que está muy cerca se pone lo que se vio allí en fotogramas anteriores (al mover la cámara), en vez de inventarlo. Apágalo si ves estelas.'),
+        dict(k='history', t='bool', label='Memoria de lo tapado (experimental)', desc='Detrás del borde borroso de lo que está muy cerca se pone lo que se vio allí en fotogramas anteriores (al mover la cámara), en vez de inventarlo. Apágalo si ves estelas.'),
         dict(k='bokeh_sprites', t='bool', label='Luces con su disco', desc='Cada luz puntual desenfocada se dibuja con el disco de la lente (aro, color, remolino). Es lo que da el bokeh de «burbujas». Apágalo si baja el rendimiento.'),
         dict(k='bokeh_lights', t='num', min=0, max=5, step=0.1, label='Más bokeh en las luces', desc='Refuerza las luces pequeñas (reflejos del sol en el metal, luces de navegación) en lo desenfocado, para que den discos como en una foto. 0 = apagado.'),
     ]),

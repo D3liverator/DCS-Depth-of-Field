@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.10.3
+# DCS-Depth-of-Field v0.10.4
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -218,7 +218,7 @@ pulsar Ctrl+Mayús+F10.
 | `strength` | 1.0 | Multiplicador artístico del desenfoque (1 = lente real) |
 | `max_radius` | 5.0 | Radio máximo del desenfoque, en % del ancho de la imagen (hasta 10) |
 | `samples` | 64 | Muestras del bokeh (calidad / coste); con discos grandes se usan hasta el triple |
-| `history` | 1 | Memoria de lo tapado: detrás del borde borroso de lo muy cercano se pone lo que se vio allí en fotogramas anteriores (al mover la cámara); 0 = apagado (si ves estelas) |
+| `history` | 0 | Memoria de lo tapado (experimental, apagada): con 1, detrás del borde borroso de lo muy cercano se pone lo que se vio allí en fotogramas anteriores (al mover la cámara) |
 | `bokeh_sprites` | 1 | Cada luz puntual desenfocada se dibuja con el disco de la lente; 0 = apagado (si baja el rendimiento) |
 | `bokeh_lights` | 1 | Más bokeh en las luces pequeñas (reflejos del sol en el metal, luces de navegación); 0 = apagado |
 | `focus_mode` | 1 | 0 = centro; 1 = modelo más próximo al centro; 2 = modelo más cercano a la cámara |

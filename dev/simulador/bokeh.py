@@ -340,6 +340,10 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
     farU = fb[..., :3] / np.maximum(fa, 1e-4)[..., None]
     # detras del enfoque: el fondo desenfocado; delante: el fondo reconstruido (lo que tapa el borde desenfocado)
     tf = np.where(coc > 0, np.clip(coc - 0.5, 0, 1), np.clip(-coc - 0.5, 0, 1)) * np.clip(fa * 4, 0, 1)
+    # lo casi enfocado (por detras) no tiene fondo propio en la capa: no se le pone el del vecino
+    shalf = np.repeat(np.repeat(s, 2, 0), 2, 1)[:H, :W]
+    kk = np.clip((shalf - 0.5) * 8, 0, 1)
+    tf = np.where((coc > 0) & (shalf >= 0), tf * (kk + (1 - kk) * np.clip((coc - 1.5) / 1.5, 0, 1)), tf)
     nb = bil(near, uu, vv)
     a = np.clip(nb[..., 3], 0, 1)
     nc = nb[..., :3] / np.maximum(nb[..., 3:4], 1e-4)

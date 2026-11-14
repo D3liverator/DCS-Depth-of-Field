@@ -72,6 +72,8 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   Composición: fondo (`g_bokeh2`, t4) y primer plano (`g_near2`, t6) premultiplicados, ampliados con bilineal. Delante del
   enfoque, donde `g_bokeh2` no tiene datos de lo de detrás, debajo va el propio primer plano desenfocado, nunca la
   imagen nítida (se veía la silueta dura mientras el historial se olvidaba: v0.10.3, visto en un vídeo del usuario).
+  Por detrás, donde el bloque de media resolución está casi enfocado (CoC < 0,5), la capa del fondo no se usa (v0.10.4:
+  el fondo de al lado se metía como una banda clara por dentro del borde).
 - Perfiles de lente: la DLL los lee, calcula con `profParams()` los valores según lo cerrado que esté el diafragma y los
   pasa en el mismo cbuffer b0 (floats 20-31). La forma del disco es `shapeR()` en el hlsl. `dev/simulador/bokeh.py` es
   una copia en numpy de los shaders (para probar perfiles y sacar imágenes sin DCS): **si cambia el shader, cambiarlo
@@ -117,7 +119,8 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   anterior, como `TemporalAA.fx` de DCS— y corrige 3 veces; se acepta si la profundidad casa al 3 %). `CS_Pre` lo
   añade a `uBack` / `uBack2` y `CS_Bokeh` empieza la búsqueda en la pirámide en el nivel de su desenfoque. Ranuras
   t16-t18 y u7. `CS_HistStat` deja en `uState[26..28]` puntos de delante, con historial y px de movimiento (registro).
-  No está en el simulador; prueba en Wine con `LENSDOF_CAMARA=1` (escena `fila`). Sin confirmar en DCS.
+  No está en el simulador; prueba en Wine con `LENSDOF_CAMARA=1` (escena `fila`). En DCS el movimiento llega bien, pero
+  el usuario prefiere `history = 0` (se ve igual y sin problemas): **apagado por defecto** desde la v0.10.4.
 - Catadióptrico (v0.9): `obstruction` (b0 float 47, `lObstruct`) apaga el centro del disco dentro de `discW()` (shader,
   simulador y configurador) y `fixed` deja el número f en `fopen` (`fEffOf`, `apertureStep`).
 - Transiciones (v0.7): `animStart` / `animTick` (lista `g_anim`) llevan un ajuste numérico a su valor en `s` segundos

@@ -3,6 +3,21 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.4
+
+- **La memoria de lo tapado (`history`) queda apagada por defecto** (lo pidió el usuario: sin ella el desenfoque se ve
+  igual de bien y no da problemas). Sigue disponible con `history = 1`.
+- **Arreglo:** banda clara por dentro del borde de lo que está casi enfocado (un poco por detrás del enfoque) cuando
+  detrás hay un fondo claro muy desenfocado: el fondo de al lado se metía por dentro de la silueta.
+
+No sé si esto quita del todo la «línea doble» de la captura del depósito rojo: en el simulador he reproducido y
+quitado la banda clara, pero no la línea oscura de fuera.
+
+Instalar: activa la nueva versión en OvGME (cambian `lensdof.dll`, `lensdof.hlsl` y `LensDOF.cfg`). Si usas tu propio
+`LensDOF.cfg`, pon `history = 0`.
+
+Qué probar: la misma toma del depósito rojo con el avión enfocado y el fondo muy desenfocado.
+
 ## v0.10.3
 
 - **Arreglo:** unos segundos después de dejar la cámara quieta, en el borde de lo muy cercano aparecía su propia

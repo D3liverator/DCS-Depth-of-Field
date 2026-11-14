@@ -1155,7 +1155,16 @@ float3 dofAt(float2 uv, float4 st, float maxR, out float t)
 		// desenfocado (nunca la imagen nitida de lo de delante: se veria su silueta dura a traves de su borde borroso)
 		float3 own = (nb.a > 1.0e-3) ? nb.rgb / nb.a : sharp;
 		o = lerp(sharp, lerp(own, farC, saturate(fb.a * 4.0)), saturate(-cs - 0.5));
-	} else o = lerp(sharp, farC, tf);
+	} else {
+		// lo casi enfocado (por detras) no tiene fondo propio en la capa (CoC de su bloque < 0,5 px de media resolucion):
+		// lo que hay ahi, al filtrar y ampliar la capa, es el fondo desenfocado de al lado, que se meteria como una
+		// banda clara por dentro de su borde
+		float shalf = tHalf.Load(int3(clamp(p / 2, int2(0, 0), int2(pHalf) - 1), 0)).a * 0.5;
+		// (solo para este punto si el mismo esta casi enfocado: el fondo lejano que comparte bloque con el borde sigue
+		// desenfocado; y si en el bloque hay algo de delante, como antes)
+		if (shalf >= 0.0) tf *= lerp(saturate((shalf - 0.5) * 8.0), 1.0, saturate((cs - 1.5) / 1.5));
+		o = lerp(sharp, farC, tf);
+	}
 	// primer plano (premultiplicado): se extiende por encima de todo
 	float a = saturate(nb.a);
 	o = lerp(o, nb.rgb / max(nb.a, 1.0e-4), a);
