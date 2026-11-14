@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.10.0"
+#define LENSDOF_VERSION "0.10.1"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -726,6 +726,7 @@ static double g_gpuMsSum; static int g_gpuMsN;
 /* contadores */
 static volatile LONG g_frames, g_toneSeen, g_runs, g_skipNoDepth, g_skipNoView, g_skipErr;
 static int g_ranThisFrame;
+static int g_lutThisFrame, g_lutPrevFrame;	/* se vio el tone mapping con LUT en este fotograma / en el anterior */
 static LARGE_INTEGER g_qpf, g_lastRun;
 static int g_broken;	/* fallo grave: efecto apagado hasta recargar */
 
@@ -1554,7 +1555,9 @@ static void noteCandidate(ID3D11ShaderResourceView **srv, int n, const D3D11_TEX
 }
 
 /* Tone mapping de DCS: Draw de pantalla completa cuyo PS lee una Texture3D (la LUT de color) y una imagen HDR
-   (RGBA16F, con o sin MSAA) del mismo tamano que el destino, que es LDR. Se buscan en t0-t7 (antes solo t0 y t4). */
+   (RGBA16F, con o sin MSAA) del mismo tamano que el destino, que es LDR. Se buscan en t0-t7 (antes solo t0 y t4).
+   Con "Color Grading" desactivado en DCS no hay LUT: entonces vale el dibujo que, ademas de la imagen HDR, lee el
+   bloom (otra textura HDR de 1/4 del tamano), siempre que en el fotograma anterior no se viera el de la LUT. */
 static void maybeTonemap(ID3D11DeviceContext *c) {
 	if (g_ranThisFrame || !g_cfg.enabled || g_broken) return;
 	ID3D11RenderTargetView *rt = NULL;
@@ -1566,24 +1569,34 @@ static void maybeTonemap(ID3D11DeviceContext *c) {
 	if (!rtOk || rd.SampleDesc.Count > 1) return;
 	ID3D11ShaderResourceView *srv[8] = { 0 };
 	ID3D11DeviceContext_PSGetShaderResources(c, 0, 8, srv);
-	int lut = -1, hdr = -1;
+	int lut = -1, hdr = -1, bloom = -1;
 	for (int i = 0; i < 8; ++i) {
 		if (!srv[i]) continue;
 		ID3D11Resource *r = NULL; ID3D11ShaderResourceView_GetResource(srv[i], &r);
 		D3D11_RESOURCE_DIMENSION dim = D3D11_RESOURCE_DIMENSION_UNKNOWN; if (r) ID3D11Resource_GetType(r, &dim);
 		if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE3D) { if (lut < 0) lut = i; }
-		else if (hdr < 0) {
+		else {
 			D3D11_TEXTURE2D_DESC hd; D3D11_SHADER_RESOURCE_VIEW_DESC sv; ID3D11ShaderResourceView_GetDesc(srv[i], &sv);
-			if (texDesc(r, &hd) && isHdrFmt(hd.Format) && hd.Width == rd.Width && hd.Height == rd.Height &&
-			    (sv.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D || sv.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2DMS))
-				hdr = i;
+			if (texDesc(r, &hd) && isHdrFmt(hd.Format)) {
+				if (hdr < 0 && hd.Width == rd.Width && hd.Height == rd.Height &&
+				    (sv.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D || sv.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2DMS))
+					hdr = i;
+				else if (bloom < 0 && hd.SampleDesc.Count == 1 && hd.Width == (rd.Width + 3) / 4 && hd.Height == (rd.Height + 3) / 4)
+					bloom = i;
+			}
 		}
 		SAFE_RELEASE(r);
 	}
+	if (hdr >= 0 && lut < 0 && bloom > hdr && !g_lutPrevFrame && !g_lutThisFrame) lut = 100 + bloom;	/* sin LUT */
 	if (lut >= 0 && hdr >= 0 && isLdrFmt(rd.Format)) {
 		InterlockedIncrement(&g_toneSeen);
 		g_ranThisFrame = 1;
-		if (g_hdrSlot != hdr || g_lutSlot != lut) { g_hdrSlot = hdr; g_lutSlot = lut; slog("tone mapping: HDR en t%d, LUT en t%d, destino formato %d", hdr, lut, (int)rd.Format); }
+		if (lut < 100) g_lutThisFrame = 1;
+		if (g_hdrSlot != hdr || g_lutSlot != lut) {
+			g_hdrSlot = hdr; g_lutSlot = lut;
+			if (lut < 100) slog("tone mapping: HDR en t%d, LUT en t%d, destino formato %d", hdr, lut, (int)rd.Format);
+			else slog("tone mapping: HDR en t%d, sin LUT (Color Grading desactivado; bloom en t%d), destino formato %d", hdr, lut - 100, (int)rd.Format);
+		}
 		if (g_cfg.debug != 4) runLens(c, srv[hdr]);
 	} else if (g_scW && rd.Width == g_scW && rd.Height == g_scH) {
 		noteCandidate(srv, 8, &rd);
@@ -1654,6 +1667,7 @@ static void onPresent(IDXGISwapChain *sc) {
 	}
 	LONG nf = InterlockedIncrement(&g_frames);
 	g_ranThisFrame = 0;
+	g_lutPrevFrame = g_lutThisFrame; g_lutThisFrame = 0;
 	if (g_imm) { pollQueries(); readbackPoll(); }
 
 	if (keyEdge(0, VK_F10)) {

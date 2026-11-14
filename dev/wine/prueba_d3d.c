@@ -130,6 +130,12 @@ int main(int argc, char **argv) {
 	t3.Width = t3.Height = t3.Depth = 4; t3.MipLevels = 1; t3.Format = DXGI_FORMAT_R8G8B8A8_UNORM; t3.Usage = D3D11_USAGE_DEFAULT; t3.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 	ID3D11Texture3D *lut; ID3D11ShaderResourceView *lutSrv;
 	ID3D11Device_CreateTexture3D(dev, &t3, NULL, &lut); ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)lut, NULL, &lutSrv);
+	int sinLut = getenv("LENSDOF_SIN_LUT") != NULL;
+	D3D11_TEXTURE2D_DESC tb; memset(&tb, 0, sizeof(tb));
+	tb.Width = (W + 3) / 4; tb.Height = (H + 3) / 4; tb.MipLevels = 1; tb.ArraySize = 1; tb.SampleDesc.Count = 1;
+	tb.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; tb.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	ID3D11Texture2D *bloomT; ID3D11ShaderResourceView *bloomSrv;
+	ID3D11Device_CreateTexture2D(dev, &tb, NULL, &bloomT); ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)bloomT, NULL, &bloomSrv);
 
 	/* cPerView: gProjInv (matriz 6) y gNearFarFovZoom (byte 1600) */
 	float view[404]; memset(view, 0, sizeof(view));
@@ -260,7 +266,9 @@ int main(int argc, char **argv) {
 		/* tone mapping (lo que busca LensDOF) */
 		ID3D11DeviceContext_OMSetRenderTargets(c, 1, &ldrRtv, NULL);
 		ID3D11DeviceContext_PSSetShader(c, psTm, NULL, 0);
-		ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &hdrSrv); ID3D11DeviceContext_PSSetShaderResources(c, 4, 1, &lutSrv);
+		ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &hdrSrv);
+		if (sinLut) ID3D11DeviceContext_PSSetShaderResources(c, 2, 1, &bloomSrv);	/* Color Grading desactivado: sin LUT, con bloom */
+		else ID3D11DeviceContext_PSSetShaderResources(c, 4, 1, &lutSrv);
 		ID3D11DeviceContext_PSSetConstantBuffers(c, 7, 1, &viewCb);
 		ID3D11DeviceContext_Draw(c, 3, 0);
 		ID3D11ShaderResourceView *nul[5] = { 0 };

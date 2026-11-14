@@ -3,6 +3,18 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.1
+
+- **Arreglo:** con *Color Grading* desactivado en las opciones de DCS el mod dejaba de actuar (no encontraba el paso
+  final de DCS, que reconocía por su tabla de color). Ahora lo reconoce también sin ella.
+
+Instalar: activa la nueva versión en OvGME (cambia `lensdof.dll`).
+
+Qué probar: con *Color Grading* desactivado, que el desenfoque vuelva a verse; el registro debe decir
+`tone mapping: HDR en t0, sin LUT (Color Grading desactivado; bloom en t…)`. Y con un Color Grading puesto, que siga
+como antes. Solo lo he podido comprobar con MSAA activado en tu registro: dime si sin MSAA y sin Color Grading
+también actúa.
+
 ## v0.10.0
 
 - **Memoria de lo tapado** (`history = 1`): el mod guarda lo que se vio en cada sitio en los fotogramas anteriores y lo

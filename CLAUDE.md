@@ -47,7 +47,9 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   ejecuta `runLens` sobre la imagen HDR. HDR y LUT se buscan en t0-t7 (`maybeTonemap`); si no lo encuentra, el
   registro dice cada 10 s qué dibujos de pantalla completa ve (`noteCandidate`). Con *Efectos de lente* en
   *Ninguno* (opción de DCS) la LUT pasa de t4 a t3 (lensDirtTex sin enlazar): por eso la v0.5.2 no funcionaba así;
-  desde la v0.5.3 sí (confirmado por el usuario).
+  desde la v0.5.3 sí (confirmado por el usuario). Con *Color Grading* desactivado no hay LUT: vale el dibujo con el HDR
+  en t0 y el bloom (HDR de 1/4) en otra ranura (registro del usuario: `RT 28; t0=10 ms2; t1=dim1; t2=10 480x270`), si en
+  el fotograma anterior no se vio el de la LUT (v0.10.1; prueba `LENSDOF_SIN_LUT`).
 - `runLens`: guarda y restaura a mano el estado del contexto (`SwapDeviceContextState` rompía el tone mapping: pantalla
   negra), resuelve el HDR, y lanza `CS_Focus` → `CS_Down` → `CS_Pre` (+ `GenerateMips`) → `CS_TileMax` →
   `CS_TileDilate` → `CS_Bokeh` → `CS_Filter` → (destellos: `CS_GBlur` ×2 entorno → `CS_Bright` → `CS_SunReduce` →
