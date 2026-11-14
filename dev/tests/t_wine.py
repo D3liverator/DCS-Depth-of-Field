@@ -195,6 +195,28 @@ try:
         g1, g0 = np.abs(np.diff(s1.mean(axis=2), axis=1)).mean(), np.abs(np.diff(s0.mean(axis=2), axis=1)).mean()
         ok(g1 > 1.15 * g0, 'luces con su disco: discos con borde definido (aro del Trioplan), contraste %.2f frente a %.2f' % (g1, g0))
 
+    # primer plano con desenfoques muy distintos juntos (v0.9.1): una fila de aviones a 18..74 m, un ala muy cerca y un
+    # cable fino. Un avion algo por delante del enfoque se ve igual de desenfocado junto al ala (donde el mosaico tiene el
+    # radio grande del ala) que lejos de ella, y el cable, muy desenfocado, casi desaparece
+    ef = {'LENSDOF_ESCENA': 'fila', 'LENSDOF_PRUEBA_W': '640', 'LENSDOF_PRUEBA_H': '360'}
+    fl, lgf = dibujar('fila', 2, entorno=ef, profile='Moderno', focus_manual=34, strength=6, max_radius=5, **sinfx)
+    fn, _ = dibujar('fila0', 2, entorno=ef, profile='Moderno', focus_manual=34, enabled=0, **sinfx)
+    ok('error' not in lgf.lower().replace('errores 0', ''), 'fila de aviones: registro sin errores')
+    if fl is not None and fn is not None:
+        def fila(img):
+            g = img.mean(axis=2)
+            con = lambda x0, x1: np.abs(np.diff(g[int(0.74 * 360):int(0.77 * 360), int(x0 * 640):int(x1 * 640)], axis=1)).mean()
+            cab = []
+            for x in range(int(0.105 * 640), int(0.14 * 640)):
+                y = int((0.6 - (x / 640.0 - 0.1) / 2) * 360)
+                cab.append(max(abs(g[y + d, x] - 0.5 * (g[y - 9, x] + g[y + 9, x])) for d in (-2, -1, 0, 1, 2)))
+            return con(0.30, 0.42), con(0.6, 0.9), max(cab)
+        a1, b1, c1 = fila(fl)
+        a0, b0, c0 = fila(fn)
+        ok(0.7 < a1 / max(b1, 1e-3) < 1.4, 'primer plano: el mismo desenfoque junto a algo muy desenfocado que lejos de ello (%.2f, %.2f)' % (a1, b1))
+        ok(b1 < 0.5 * b0, 'primer plano: el avion de delante del enfoque esta desenfocado (%.2f frente a %.2f)' % (b1, b0))
+        ok(c1 < 0.2 * c0, 'un cable fino muy cerca casi desaparece (%.1f frente a %.1f)' % (c1, c0))
+
     # catadioptrico (v0.9): las luces desenfocadas son rosquillas (zonas oscuras rodeadas de luz); sin espejo, discos llenos
     c1, _ = dibujar('cata1', 2, entorno=en, profile='Catadioptrico 500', **lu)
     c0, _ = dibujar('cata0', 2, entorno=en, profile='Prueba', perfil=('Catadioptrico 500', dict(obstruction=0)), **lu)

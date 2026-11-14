@@ -240,11 +240,11 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
     accC = ctr[..., :3] * w0[..., None]
     accW = np.repeat((ctr[..., 3] * w0)[..., None], 3, axis=2)
     nn = muestras(rn, samples)
-    Ln = nivel(rn, nn)
     nC = np.zeros((hh, hw, 3))
     nW = np.zeros((hh, hw, 3))
     nG = np.zeros((hh, hw, 3))
     nA = np.zeros((hh, hw))
+    nS = np.zeros((hh, hw))
     for i in range(int(max(nf.max(), nn.max()))):
         fk = i + 0.5
         a = fk * 2.39996323
@@ -269,30 +269,40 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
         # primer plano: radio de su mosaico
         mn = (i < nn) & (rn >= 0.5)
         if mn.any():
-            r = rn * np.sqrt(fk / nn)
+            tr = fk / nn                                         # radio lineal: mas muestras cerca del centro
+            rg = rn + 1.0
+            r = rg * tr
+            dA = 2.0 * tr
+            nS += np.clip(rn * R0 - r + 1.0, 0, 1) * dA * mn
             fqx, fqy = mirror(hx + dx * r, hw - 1), mirror(hy + dy * r, hh - 1)
             cqs = s[np.round(fqy).astype(int), np.round(fqx).astype(int)]
             cq = np.maximum(-cqs, 0)
-            N = lod(nearP, (fqx + 0.5) / hw, (fqy + 0.5) / hh, Ln)
+            N = lod(nearP, (fqx + 0.5) / hw, (fqy + 0.5) / hh, np.log2(np.maximum(rg * np.sqrt(6.2831853 * tr / nn), 1.0)))
             R = cq * R0
             wdn = np.maximum(L['rimW'], 1.7724539 / np.sqrt(nn))
             wsn = np.where(L['rimF'] > 0, L['rimW'] / wdn, 1.0)
             rimw = discW(np.clip(r / np.maximum(R, 1e-3), 0, 1), L['rimF'] * wsn, L['coreF'], wdn, L['obs'])
             cov = np.clip(R[..., None] * caScale(L, False) - r[..., None] + 1, 0, 1) * ((cqs < -0.25) & mn)[..., None]
-            g = cov * (rimw / np.maximum(cq * cq, 0.25))[..., None]
+            g = cov * (rimw * dA / np.maximum(cq * cq, 0.25))[..., None]
             nC += N[..., :3] * g
             nW += N[..., 3:4] * g
             nG += N[..., :3] * g[..., 1:2]
-            nA += cov[..., 1] * rn * rn / (nn * np.maximum(cq * cq, 0.25))
+            nA += cov[..., 1] * _sm(0.25, 1.0, cq) * dA * rg * rg / (nn * np.maximum(cq * cq, 0.25))
     okf = (accW[..., 1] > 1e-4 * w0) & (c0 >= 0.5)
     far = np.where(okf[..., None], accC / np.maximum(accW, 1e-9), half)
     far = np.concatenate([far * okf[..., None], okf[..., None].astype(float)], axis=2)   # premultiplicado por validez
     # delante del enfoque: lo que tapa (media de lo que no esta delante en una zona del tamano del desenfoque)
-    Bk = lod(backP, uv0x, uv0y, np.log2(np.maximum(rn, 1.0)))
-    vb = np.clip(Bk[..., 3] * 4, 0, 1) * (s < -0.25)
-    bcol = Bk[..., :3] / np.maximum(Bk[..., 3:4], 1e-4)
+    # (el primer nivel de la piramide con bastante de "lo que no esta delante")
+    lmax = np.ceil(np.log2(np.maximum(-s, 1.0))) + 1
+    vb, bcol, hecho = np.zeros((hh, hw)), np.zeros((hh, hw, 3)), np.zeros((hh, hw), bool)
+    for l in range(int(lmax.max()) + 1):
+        Bk = lod(backP, uv0x, uv0y, np.full((hh, hw), float(l)))
+        nuevo = ~hecho & (s < -0.25) & ((Bk[..., 3] >= 0.6) | (l == lmax))
+        hecho |= nuevo
+        vb = np.where(nuevo, np.clip(Bk[..., 3] * 4, 0, 1), vb)
+        bcol = np.where(nuevo[..., None], Bk[..., :3] / np.maximum(Bk[..., 3:4], 1e-4), bcol)
     far = np.where((s < -0.25)[..., None], np.concatenate([bcol * vb[..., None], vb[..., None]], axis=2), far)
-    na = np.clip(nA, 0, 1)
+    na = np.clip(nA / np.maximum(nS / nn, 0.05), 0, 1)
     ncol = np.where(nW > 1e-6 * nW[..., 1:2], nC / np.maximum(nW, 1e-9), nG / np.maximum(nW[..., 1:2], 1e-9))
     near = np.concatenate([ncol * na[..., None], na[..., None]], axis=2)   # premultiplicado
     # CS_Filter: 3x3 de tienda, las dos capas premultiplicadas

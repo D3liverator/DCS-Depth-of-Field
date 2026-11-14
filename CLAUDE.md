@@ -58,7 +58,10 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   delante y «todo lo que no está delante») como nivel 0 de tres pirámides (`g_pyr`, `GenerateMips`). El **fondo** recoge
   en su propio radio solo lo de detrás (`tFarP`, sin halos de lo enfocado). El **primer plano** recoge en el radio que
   llega a su mosaico de 16×16 (`CS_TileMax` + `CS_TileDilate`, `g_tile`) y su cobertura (alfa) se extiende sobre lo
-  enfocado; detrás de su borde se ve lo que tapa (`tBackP` al nivel del radio). Las muestras se toman al nivel de detalle
+  enfocado; detrás de su borde se ve lo que tapa (`tBackP`: el primer nivel de la pirámide con bastante de «lo que no está
+  delante», hasta el del desenfoque del propio punto, no el del mosaico: v0.9.1). Las muestras del primer plano van con
+  radio lineal (más cerca del centro, peso `dA`, nivel de detalle por muestra) porque en un mosaico se mezclan
+  desenfoques muy distintos, y su cobertura se divide por el área del disco con su forma (`nS`). Las muestras se toman al nivel de detalle
   de su separación (`lodFor`) y su número crece con el radio (`samplesFor`, hasta 3 × `samples`): sin ruido, sin rayas.
   Composición: fondo (`g_bokeh2`, t4) y primer plano (`g_near2`, t6) premultiplicados, ampliados con bilineal.
 - Perfiles de lente: la DLL los lee, calcula con `profParams()` los valores según lo cerrado que esté el diafragma y los

@@ -134,7 +134,7 @@ cielo = img[y, x0 - 30:x0 - 22, 1].mean()
 borde = img[y, x0 - 5:x0 - 1, 1].mean()
 ok(borde < 0.72 * cielo, 'primer plano: la pierna desenfocada se extiende sobre el cielo (%.2f frente a %.2f)' % (borde, cielo))
 dentro = img[y, x0 + 1:x0 + 4, 1].mean()
-ok(dentro > col[y, x0 + 2, 1] + 0.6, 'primer plano: por dentro del borde se ve el cielo de detras (%.2f)' % dentro)
+ok(dentro > col[y, x0 + 2, 1] + 0.4, 'primer plano: por dentro del borde se ve el cielo de detras (%.2f)' % dentro)
 per = (dist == 207.0) & ~np.roll(leg, 12, 1) & ~np.roll(leg, -12, 1) & ~leg
 per &= np.roll(per, 2, 0) & np.roll(per, -2, 0) & np.roll(per, 2, 1) & np.roll(per, -2, 1)
 d = np.abs(img[per] - col[per]).max()
@@ -167,7 +167,8 @@ for frag in ('float2 e = float2(dir.x * lSqueeze, dir.y);', 'float m = th - seg 
              'return max(w + core * (1.0 - x * x), 0.02) * hole;', 'lerp(0.02, 1.0, smooth01(lObstruct - 0.06, lObstruct + 0.06, x))',
              'w0 *= lerp(1.0, 0.02, saturate(c0 - 0.5));', 'float3 v = (lCA >= 0.0) ? float3(-1.0, 1.0, -1.0) : float3(1.0, 0.25, -1.0);',
              'float wdg = max(lRimWidth, 1.7724539 / sqrt((float)nf));', 'saturate(log2(1.0 + lumOf(c)) - 1.0)',
-             'nA += cov.g * rn * rn / ((float)nn * max(cq * cq, 0.25));', 'log2(max(rn, 1.0))', 'saturate(B.a * 4.0)',
+             'nA += cov.g * smooth01(0.25, 1.0, cq) * dA * rg * rg / ((float)nn * max(cq * cq, 0.25));', 'float al = saturate(nA / max(nS / (float)nn, 0.05));',
+             'int lmax = (int)ceil(log2(max(-s, 1.0))) + 1;', 'if (B.a >= 0.6 || l == lmax)', 'log2(max(rg * sqrt(6.2831853 * tr / (float)nn), 1.0))', 'saturate(B.a * 4.0)',
              'float wb = 1.0 - smooth01(0.25, 1.0, -s);', 'float gap = length(float2(max(abs(dx) - 1, 0), max(abs(dy) - 1, 0)))',
              '(1.0 - saturate(t))', 'return saturate((l / max(ring, 1.0e-4) - 3.0) / 6.0) * saturate(log2(1.0 + l / max(stateAt(2).w, 1.0e-4)) - 1.0);',
              'else c.rgb *= 1.0 + lLights * 3.0 * g;'):

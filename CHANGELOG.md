@@ -3,6 +3,26 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.9.1
+
+Arreglos en el desenfoque de lo que está **delante del enfoque** (las capturas de la fila de aviones):
+
+- **Manchas rectangulares** en superficies un poco por delante del enfoque cuando cerca había algo muy desenfocado
+  (un ala, un cable): se rellenaban con una media muy borrosa del fondo, por bloques. Ahora cada punto usa su propio
+  desenfoque, no el del más desenfocado de su zona.
+- **Desenfoque distinto por zonas:** el mismo avión salía más o menos borroso según lo que tuviera cerca. Ahora las
+  muestras se reparten para que los desenfoques pequeños y los grandes se calculen bien a la vez.
+- **Cables y objetos finos** muy cerca: dejaban una línea nítida de otro color. Ahora detrás se ve el fondo de al lado.
+- **Ojo de gato y remolino** (Helios, Biotar, Dream Lens, Supertele): lo que está muy cerca en los bordes de la imagen
+  quedaba medio transparente y se veía nítido a través. Ahora tapa del todo.
+- Lo que está apenas por delante del enfoque pasa a desenfocado poco a poco, sin saltos.
+
+Instalar: activa la nueva versión en OvGME (cambian `lensdof.dll` y `lensdof.hlsl`; los .cfg no cambian).
+
+Qué probar: la misma toma de la fila de aviones con el Moderno y el Helios 44-2, enfocando en distintos aviones: sin
+manchas ni bloques, el ala de delante bien desenfocada y los cables difuminados. Mira también el `GPU … ms` del
+registro: no debería subir.
+
 ## v0.9.0
 
 - **Cuatro perfiles nuevos:**

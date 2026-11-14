@@ -75,6 +75,7 @@ int main(int argc, char **argv) {
 	if (getenv("LENSDOF_PRUEBA_W")) W = atoi(getenv("LENSDOF_PRUEBA_W"));
 	if (getenv("LENSDOF_PRUEBA_H")) H = atoi(getenv("LENSDOF_PRUEBA_H"));
 	int luces = getenv("LENSDOF_ESCENA") && !strcmp(getenv("LENSDOF_ESCENA"), "luces");
+	int fila = getenv("LENSDOF_ESCENA") && !strcmp(getenv("LENSDOF_ESCENA"), "fila");
 	double secs = argc > 4 ? atof(argv[4]) : 1.5;
 	HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
 	pCompile = dc ? (PFN_Compile)(void *)GetProcAddress(dc, "D3DCompile") : NULL;
@@ -177,7 +178,34 @@ int main(int argc, char **argv) {
 		ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, s2, 0, 0);
 		ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 1 << 3);
 		/* LENSDOF_PARPADEO=1: el avion desaparece 0,3 s de cada 0,5 s (como tapado por el humo): prueba del autofoco estable */
-		if (!getenv("LENSDOF_PARPADEO") || (GetTickCount64() - t0) % 500 >= 300) ID3D11DeviceContext_Draw(c, 3, 0);
+		if (!fila && (!getenv("LENSDOF_PARPADEO") || (GetTickCount64() - t0) % 500 >= 300)) ID3D11DeviceContext_Draw(c, 3, 0);
+		if (fila) {
+			/* LENSDOF_ESCENA=fila: una fila de aviones (bandas a 18..74 m, de arriba = lejos a abajo = cerca) con reflejos
+			   pequenos, un cable fino cerca que cruza la imagen y un ala muy cerca abajo a la izquierda */
+			for (int q = 0; q < 8; ++q) {
+				float y0 = 0.04f + 0.115f * q, z = 74.0f - 8.0f * q;
+				float b[8] = { 0.15f + 0.02f * q, y0, 1.0f, y0 + 0.085f, depthOf(z), (q & 1) ? 1.4f : 0.9f, 0.25f, 0.2f };
+				ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, b, 0, 0);
+				ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 1 << 3);
+				ID3D11DeviceContext_Draw(c, 3, 0);
+				for (int k = 0; k < 3; ++k) {
+					float u = 0.3f + 0.22f * k + 0.03f * q, v = y0 + 0.02f + 0.02f * k;
+					float h[8] = { u, v, u + 3.0f / W, v + 3.0f / H, depthOf(z - 0.2f), 30.0f, 28.0f, 26.0f };
+					ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, h, 0, 0);
+					ID3D11DeviceContext_Draw(c, 3, 0);
+				}
+			}
+			for (int k = 0; k < 40; ++k) {		/* cable: escalones de 1 px de alto */
+				float u = 0.1f + 0.02f * k, v = 0.6f - 0.01f * k;
+				float h[8] = { u, v, u + 0.02f, v + 1.5f / H, depthOf(6.0f), 0.9f, 0.85f, 0.7f };
+				ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, h, 0, 0);
+				ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 0);
+				ID3D11DeviceContext_Draw(c, 3, 0);
+			}
+			float w[8] = { 0.0f, 0.78f, 0.35f, 1.0f, depthOf(3.0f), 0.8f, 0.8f, 0.75f };
+			ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, w, 0, 0);
+			ID3D11DeviceContext_Draw(c, 3, 0);
+		}
 		if (luces) {
 			/* LENSDOF_ESCENA=luces: fondo oscuro con luces puntuales repartidas por la imagen (bokeh de luces) */
 			unsigned rnd = 12345u;
@@ -192,7 +220,7 @@ int main(int argc, char **argv) {
 			}
 		}
 		/* reflejo grande y muy claro arriba a la izquierda (como el sol en la cabina): no debe dar destellos */
-		if (!luces) {
+		if (!luces && !fila) {
 		float s4[8] = { 0.05f, 0.05f, 0.35f, 0.25f, depthOf(FONDO_M), 40.0f, 40.0f, 40.0f };
 		ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)sceneCb, 0, NULL, s4, 0, 0);
 		ID3D11DeviceContext_OMSetDepthStencilState(c, dss, 0);

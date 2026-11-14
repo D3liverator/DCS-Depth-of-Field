@@ -717,9 +717,15 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 		}
 		if (accW.g > 1.0e-4 * w0) far = float4(accC / max(accW, 1.0e-9), 1.0);
 	} else if (s < -0.25) {
-		// delante: lo que tapa (media de lo que no esta delante en una zona del tamano del desenfoque)
-		float4 B = tBackP.SampleLevel(sLinear, uv0, log2(max(rn, 1.0)));
-		far = float4(B.rgb / max(B.a, 1.0e-4), saturate(B.a * 4.0));
+		// delante: lo que tapa. Se busca el primer nivel de la piramide con bastante de "lo que no esta delante", hasta
+		// el del desenfoque de este punto (no el de su mosaico): junto al borde de lo de delante, o detras de algo fino
+		// como un cable, es el fondo de al lado, casi nitido; una superficie apenas desenfocada no se emborrona por
+		// tener cerca algo muy desenfocado
+		int lmax = (int)ceil(log2(max(-s, 1.0))) + 1;
+		[loop] for (int l = 0; l <= lmax; ++l) {
+			float4 B = tBackP.SampleLevel(sLinear, uv0, (float)l);
+			if (B.a >= 0.6 || l == lmax) { far = float4(B.rgb / max(B.a, 1.0e-4), saturate(B.a * 4.0)); break; }
+		}
 	}
 	uBokeh[id.xy] = float4(far.rgb * far.a, far.a);
 
@@ -727,36 +733,45 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 	float4 nr = 0;
 	if (rn >= 0.5) {
 		int nn = samplesFor(rn);
-		float Ln = lodFor(rn, nn);
 		float3 nC = 0, nW = 0, nG = 0;
 		float wdn = max(lRimWidth, 1.7724539 / sqrt((float)nn));
 		float wsn = (lRimFront > 0.0) ? lRimWidth / wdn : 1.0;
-		float nA = 0.0;
+		float nA = 0.0, nS = 0.0;
+		float rg = rn + 1.0;				// el borde suave de los discos llega 1 px mas alla de su radio
 		[loop] for (int i = 0; i < nn; ++i) {
+			// radio lineal (no uniforme en area): mas muestras cerca del centro, porque en el radio de un mosaico se
+			// mezclan cosas muy desenfocadas con otras que lo estan poco (discos pequenos, que solo llegan de cerca).
+			// Cada muestra representa un area dA (x pi rg^2 / nn) y se toma al nivel de detalle de su separacion
 			float fk = (float)i + 0.5;
-			float r = rn * sqrt(fk / (float)nn);
+			float tr = fk / (float)nn;
+			float r = rg * tr;
+			float dA = 2.0 * tr;
 			float a = fk * 2.39996323;
 			float2 dir = float2(cos(a), sin(a));
+			float sh = shapeR(-dir, sp);
+			nS += saturate(rn * sh - r + 1.0) * dA;		// area del disco con su forma (ojo de gato, remolino)
 			float2 fq = mirrorHalf(float2(id.xy) + dir * r);
 			float cqs = tHalf.Load(int3(clamp(int2(round(fq)), int2(0, 0), lim), 0)).a * 0.5;
 			if (cqs >= -0.25) continue;
 			float cq = -cqs;
-			float4 N = tNearP.SampleLevel(sLinear, (fq + 0.5) * inv, Ln);
-			float R = cq * shapeR(-dir, sp);
+			float4 N = tNearP.SampleLevel(sLinear, (fq + 0.5) * inv, log2(max(rg * sqrt(6.2831853 * tr / (float)nn), 1.0)));
+			float R = cq * sh;
 			float rimw = discW(saturate(r / max(R, 1.0e-3)), lRimFront * wsn, lCoreFront, wdn);
 			// aberracion cromatica: delante, el borde rojo y azul son mayores
 			float3 cov = saturate(R * caScale(false) - r + 1.0);
-			float3 g = cov * (rimw / max(cq * cq, 0.25));
+			float3 g = cov * (rimw * dA / max(cq * cq, 0.25));
 			nC += N.rgb * g;
 			nW += N.a * g;
 			nG += N.rgb * g.g;
 			// cobertura: cada muestra representa pi*rn^2/n px y la luz de q se reparte en pi*cq^2 px
-			nA += cov.g * rn * rn / ((float)nn * max(cq * cq, 0.25));
+			// (lo que apenas esta delante del enfoque entra poco a poco, como en su capa: sin saltos entre mosaicos)
+			nA += cov.g * smooth01(0.25, 1.0, cq) * dA * rg * rg / ((float)nn * max(cq * cq, 0.25));
 		}
 		float3 ncol = nC / max(nW, 1.0e-9);
 		float3 ncg = nG / max(nW.g, 1.0e-9);
 		ncol = float3(nW.r > 1.0e-6 * nW.g ? ncol.r : ncg.r, ncol.g, nW.b > 1.0e-6 * nW.g ? ncol.b : ncg.b);
-		float al = saturate(nA);
+		// la cobertura no depende de la forma del disco: algo grande delante tapa del todo aunque el disco este recortado
+		float al = saturate(nA / max(nS / (float)nn, 0.05));
 		if (nW.g > 1.0e-9) nr = float4(ncol * al, al);
 	}
 	uNear[id.xy] = nr;
