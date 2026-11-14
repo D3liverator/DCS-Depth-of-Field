@@ -3,6 +3,22 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.9.2
+
+Más arreglos en lo que está **delante del enfoque**, vistos en el vídeo de la fila de personas:
+
+- **Borde duro y franja pálida alrededor de lo muy cercano:** el borde borroso de alguien muy cerca no se extendía sobre
+  lo que estaba apenas por delante del enfoque (el fuselaje, la gente de detrás); en su lugar salía una franja lisa
+  que se cortaba de golpe. Ahora lo de delante se reparte en tres franjas de desenfoque y lo más desenfocado tapa a lo
+  que lo está menos.
+- **Detrás del borde de lo muy cercano** se ve también lo que está delante del enfoque pero bastante menos desenfocado
+  (antes solo lo enfocado y el fondo).
+
+Instalar: activa la nueva versión en OvGME (cambian `lensdof.dll` y `lensdof.hlsl`; los .cfg no cambian).
+
+Qué probar: la misma toma de la fila de personas con el avión enfocado detrás: los bordes de las personas más
+cercanas deben fundirse con lo de detrás, sin franja ni corte. Mira el `GPU … ms` del registro.
+
 ## v0.9.1
 
 Arreglos en el desenfoque de lo que está **delante del enfoque** (las capturas de la fila de aviones):

@@ -217,6 +217,15 @@ try:
         ok(b1 < 0.5 * b0, 'primer plano: el avion de delante del enfoque esta desenfocado (%.2f frente a %.2f)' % (b1, b0))
         ok(c1 < 0.2 * c0, 'un cable fino muy cerca casi desaparece (%.1f frente a %.1f)' % (c1, c0))
 
+    # el borde borroso de lo muy cercano (el ala) se extiende tambien sobre lo que esta apenas delante del enfoque (el
+    # avion a 18 m con el enfoque a 19 m): v0.9.2
+    f2_, _ = dibujar('fila2', 2, entorno=ef, profile='Moderno', focus_manual=19, strength=20, max_radius=5, **sinfx)
+    if f2_ is not None:
+        gz = f2_[int(0.86 * 360):int(0.92 * 360), :, 2].mean(axis=0)
+        xe = int(0.35 * 640)
+        ala, avion, borde = gz[xe - 60:xe - 45].mean(), gz[400:500].mean(), gz[xe + 2:xe + 6].mean()
+        ok(borde > avion + 0.3 * (ala - avion), 'el desenfoque de lo muy cercano se extiende sobre lo que esta apenas delante del enfoque (%.0f entre %.0f y %.0f)' % (borde, avion, ala))
+
     # catadioptrico (v0.9): las luces desenfocadas son rosquillas (zonas oscuras rodeadas de luz); sin espejo, discos llenos
     c1, _ = dibujar('cata1', 2, entorno=en, profile='Catadioptrico 500', **lu)
     c0, _ = dibujar('cata0', 2, entorno=en, profile='Prueba', perfil=('Catadioptrico 500', dict(obstruction=0)), **lu)

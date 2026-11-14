@@ -209,8 +209,10 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
     wn = sm(0.25, 1.0, -s) * h
     farP = piramide(np.concatenate([half * wf[..., None], wf[..., None]], axis=2))
     nearP = piramide(np.concatenate([half * wn[..., None], wn[..., None]], axis=2))
-    wb = 1.0 - sm(0.25, 1.0, -s)                              # todo lo que no esta delante (para lo que tapa)
+    wb = 1.0 - sm(1.0, 3.0, -s)                               # todo lo que no esta delante (para lo que tapa)
     backP = piramide(np.concatenate([half * wb[..., None], wb[..., None]], axis=2))
+    wb2 = 1.0 - sm(8.0, 12.0, -s)                             # y para lo muy desenfocado: todo lo que no esta muy delante
+    back2P = piramide(np.concatenate([half * wb2[..., None], wb2[..., None]], axis=2))
     # CS_TileMax + CS_TileDilate: radio del primer plano que llega a cada mosaico
     th, tw = (hh + TILE - 1) // TILE, (hw + TILE - 1) // TILE
     nz = np.zeros((th * TILE, tw * TILE))
@@ -240,9 +242,11 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
     accC = ctr[..., :3] * w0[..., None]
     accW = np.repeat((ctr[..., 3] * w0)[..., None], 3, axis=2)
     nn = muestras(rn, samples)
-    nC = np.zeros((hh, hw, 3))
-    nW = np.zeros((hh, hw, 3))
-    nG = np.zeros((hh, hw, 3))
+    # tres franjas de desenfoque (poco, medio, mucho): lo mas desenfocado tapa a lo que lo esta menos
+    nC = np.zeros((3, hh, hw, 3))
+    nW = np.zeros((3, hh, hw, 3))
+    nG = np.zeros((3, hh, hw, 3))
+    nB = np.zeros((3, hh, hw))
     nA = np.zeros((hh, hw))
     nS = np.zeros((hh, hw))
     for i in range(int(max(nf.max(), nn.max()))):
@@ -284,10 +288,13 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
             rimw = discW(np.clip(r / np.maximum(R, 1e-3), 0, 1), L['rimF'] * wsn, L['coreF'], wdn, L['obs'])
             cov = np.clip(R[..., None] * caScale(L, False) - r[..., None] + 1, 0, 1) * ((cqs < -0.25) & mn)[..., None]
             g = cov * (rimw * dA / np.maximum(cq * cq, 0.25))[..., None]
-            nC += N[..., :3] * g
-            nW += N[..., 3:4] * g
-            nG += N[..., :3] * g[..., 1:2]
-            nA += cov[..., 1] * _sm(0.25, 1.0, cq) * dA * rg * rg / (nn * np.maximum(cq * cq, 0.25))
+            ca1 = cov[..., 1] * _sm(0.25, 1.0, cq) * dA * rg * rg / (nn * np.maximum(cq * cq, 0.25))
+            nA += ca1
+            for b, mb in enumerate((cq < 3.0, (cq >= 3.0) & (cq < 12.0), cq >= 12.0)):
+                nC[b] += N[..., :3] * g * mb[..., None]
+                nW[b] += N[..., 3:4] * g * mb[..., None]
+                nG[b] += N[..., :3] * g[..., 1:2] * mb[..., None]
+                nB[b] += ca1 * mb
     okf = (accW[..., 1] > 1e-4 * w0) & (c0 >= 0.5)
     far = np.where(okf[..., None], accC / np.maximum(accW, 1e-9), half)
     far = np.concatenate([far * okf[..., None], okf[..., None].astype(float)], axis=2)   # premultiplicado por validez
@@ -296,15 +303,21 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
     lmax = np.ceil(np.log2(np.maximum(-s, 1.0))) + 1
     vb, bcol, hecho = np.zeros((hh, hw)), np.zeros((hh, hw, 3)), np.zeros((hh, hw), bool)
     for l in range(int(lmax.max()) + 1):
-        Bk = lod(backP, uv0x, uv0y, np.full((hh, hw), float(l)))
+        Bk = np.where((s <= -12.0)[..., None], lod(back2P, uv0x, uv0y, np.full((hh, hw), float(l))),
+                      lod(backP, uv0x, uv0y, np.full((hh, hw), float(l))))
         nuevo = ~hecho & (s < -0.25) & ((Bk[..., 3] >= 0.6) | (l == lmax))
         hecho |= nuevo
         vb = np.where(nuevo, np.clip(Bk[..., 3] * 4, 0, 1), vb)
         bcol = np.where(nuevo[..., None], Bk[..., :3] / np.maximum(Bk[..., 3:4], 1e-4), bcol)
     far = np.where((s < -0.25)[..., None], np.concatenate([bcol * vb[..., None], vb[..., None]], axis=2), far)
-    na = np.clip(nA / np.maximum(nS / nn, 0.05), 0, 1)
-    ncol = np.where(nW > 1e-6 * nW[..., 1:2], nC / np.maximum(nW, 1e-9), nG / np.maximum(nW[..., 1:2], 1e-9))
-    near = np.concatenate([ncol * na[..., None], na[..., None]], axis=2)   # premultiplicado
+    sn = np.maximum(nS / nn, 0.05)
+    na = np.clip(nA / sn, 0, 1)
+    acc = np.zeros((hh, hw, 4))
+    for b in range(3):
+        ncol = np.where(nW[b] > 1e-6 * nW[b][..., 1:2], nC[b] / np.maximum(nW[b], 1e-9), nG[b] / np.maximum(nW[b][..., 1:2], 1e-9))
+        ak = np.clip(nB[b] / sn, 0, 1) * (nW[b][..., 1] > 1e-9)
+        acc = acc * (1 - ak[..., None]) + np.concatenate([ncol * ak[..., None], ak[..., None]], axis=2)
+    near = np.concatenate([acc[..., :3] / np.maximum(acc[..., 3:4], 1e-6) * na[..., None], na[..., None]], axis=2)   # premultiplicado
     # CS_Filter: 3x3 de tienda, las dos capas premultiplicadas
     accF, accN = np.zeros_like(far), np.zeros_like(near)
     for oy in (-1, 0, 1):

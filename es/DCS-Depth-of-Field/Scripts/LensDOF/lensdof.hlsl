@@ -162,6 +162,7 @@ Texture2D<float4> tBackP : register(t10);	// todo lo que no esta delante (para r
 Texture2D<float>  tTile  : register(t11);	// mosaicos: radio del primer plano que llega a cada uno (px de media resolucion)
 Texture2D<float4> tSprA  : register(t12);	// mosaicos de 8x8: luz elegida (rgb energia, a = CoC con signo en px de media resolucion)
 Texture2D<float4> tSprB  : register(t13);	// mosaicos de 8x8: su posicion (x, y en px de media resolucion), z = 1 si hay luz
+Texture2D<float4> tBackP2 : register(t15);	// lo mismo para lo muy desenfocado: todo lo que no esta muy delante
 Texture2D<float4> tSpr   : register(t14);	// media resolucion: las luces salpicadas (se suman a la imagen)
 SamplerState sLinear : register(s0);
 
@@ -170,6 +171,7 @@ RWTexture2D<float4> uBokeh : register(u2);
 RWTexture2D<float4> uNear  : register(u3);
 RWTexture2D<float4> uBack  : register(u4);
 RWTexture2D<float>  uTile  : register(u5);
+RWTexture2D<float4> uBack2 : register(u6);
 
 // tipo de superficie en el stencil de DCS (common/stencil.hlsl): bits 3-5; 1 = modelo
 #define STENCIL_COMPOSITION_MASK  (7 << 3)
@@ -627,10 +629,15 @@ void CS_Pre(uint3 id : SV_DispatchThreadID)
 	float h = highW(c.rgb);
 	float wf = smooth01(0.25, 1.0, s) * h;
 	float wn = smooth01(0.25, 1.0, -s) * h;
-	float wb = 1.0 - smooth01(0.25, 1.0, -s);
+	// lo que tapa el primer plano: todo lo que no esta claramente delante (lo que esta apenas delante del enfoque
+	// tambien se ve detras del borde borroso de algo muy cercano)
+	float wb = 1.0 - smooth01(1.0, 3.0, -s);
 	uBokeh[id.xy] = float4(c.rgb * wf, wf);
 	uNear[id.xy] = float4(c.rgb * wn, wn);
 	uBack[id.xy] = float4(c.rgb * wb, wb);
+	// y para lo muy desenfocado (franja de mas de 12 px): detras se ve tambien lo que esta delante pero bastante menos
+	float wb2 = 1.0 - smooth01(8.0, 12.0, -s);
+	uBack2[id.xy] = float4(c.rgb * wb2, wb2);
 }
 
 // ----- CS_TileMax: radio maximo del primer plano en cada mosaico de TILE x TILE ----------------------------------
@@ -723,7 +730,9 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 		// tener cerca algo muy desenfocado
 		int lmax = (int)ceil(log2(max(-s, 1.0))) + 1;
 		[loop] for (int l = 0; l <= lmax; ++l) {
-			float4 B = tBackP.SampleLevel(sLinear, uv0, (float)l);
+			float4 B;
+			if (s <= -12.0) B = tBackP2.SampleLevel(sLinear, uv0, (float)l);
+			else B = tBackP.SampleLevel(sLinear, uv0, (float)l);
 			if (B.a >= 0.6 || l == lmax) { far = float4(B.rgb / max(B.a, 1.0e-4), saturate(B.a * 4.0)); break; }
 		}
 	}
@@ -733,7 +742,11 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 	float4 nr = 0;
 	if (rn >= 0.5) {
 		int nn = samplesFor(rn);
-		float3 nC = 0, nW = 0, nG = 0;
+		// tres franjas de desenfoque (poco, medio, mucho = cada vez mas cerca de la camara): lo mas desenfocado tapa a lo
+		// que lo esta menos (el borde borroso de alguien muy cerca se extiende sobre lo que esta apenas delante del enfoque)
+		float3 nC[3], nW[3], nG[3];
+		float nB[3];
+		[unroll] for (int b0 = 0; b0 < 3; ++b0) { nC[b0] = 0; nW[b0] = 0; nG[b0] = 0; nB[b0] = 0; }
 		float wdn = max(lRimWidth, 1.7724539 / sqrt((float)nn));
 		float wsn = (lRimFront > 0.0) ? lRimWidth / wdn : 1.0;
 		float nA = 0.0, nS = 0.0;
@@ -760,19 +773,30 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 			// aberracion cromatica: delante, el borde rojo y azul son mayores
 			float3 cov = saturate(R * caScale(false) - r + 1.0);
 			float3 g = cov * (rimw * dA / max(cq * cq, 0.25));
-			nC += N.rgb * g;
-			nW += N.a * g;
-			nG += N.rgb * g.g;
+			int b = (cq < 3.0) ? 0 : ((cq < 12.0) ? 1 : 2);
+			nC[b] += N.rgb * g;
+			nW[b] += N.a * g;
+			nG[b] += N.rgb * g.g;
 			// cobertura: cada muestra representa pi*rn^2/n px y la luz de q se reparte en pi*cq^2 px
 			// (lo que apenas esta delante del enfoque entra poco a poco, como en su capa: sin saltos entre mosaicos)
-			nA += cov.g * smooth01(0.25, 1.0, cq) * dA * rg * rg / ((float)nn * max(cq * cq, 0.25));
+			float ca1 = cov.g * smooth01(0.25, 1.0, cq) * dA * rg * rg / ((float)nn * max(cq * cq, 0.25));
+			nA += ca1;
+			nB[b] += ca1;
 		}
-		float3 ncol = nC / max(nW, 1.0e-9);
-		float3 ncg = nG / max(nW.g, 1.0e-9);
-		ncol = float3(nW.r > 1.0e-6 * nW.g ? ncol.r : ncg.r, ncol.g, nW.b > 1.0e-6 * nW.g ? ncol.b : ncg.b);
 		// la cobertura no depende de la forma del disco: algo grande delante tapa del todo aunque el disco este recortado
-		float al = saturate(nA / max(nS / (float)nn, 0.05));
-		if (nW.g > 1.0e-9) nr = float4(ncol * al, al);
+		float sn = max(nS / (float)nn, 0.05);
+		float al = saturate(nA / sn);
+		// color: de la franja menos desenfocada a la mas, cada una sobre las anteriores; la cobertura es la del total
+		float4 acc = 0;
+		[unroll] for (int k = 0; k < 3; ++k) {
+			if (nW[k].g <= 1.0e-9) continue;
+			float3 ncol = nC[k] / max(nW[k], 1.0e-9);
+			float3 ncg = nG[k] / max(nW[k].g, 1.0e-9);
+			ncol = float3(nW[k].r > 1.0e-6 * nW[k].g ? ncol.r : ncg.r, ncol.g, nW[k].b > 1.0e-6 * nW[k].g ? ncol.b : ncg.b);
+			float ak = saturate(nB[k] / sn);
+			acc = acc * (1.0 - ak) + float4(ncol * ak, ak);
+		}
+		if (acc.a > 1.0e-6) nr = float4(acc.rgb / acc.a * al, al);
 	}
 	uNear[id.xy] = nr;
 }
