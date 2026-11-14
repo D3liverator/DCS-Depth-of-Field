@@ -864,10 +864,11 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 		}
 		if (accW.g > 1.0e-4 * w0) far = float4(accC / max(accW, 1.0e-9), 1.0);
 	} else if (s < -0.25) {
-		// delante: lo que tapa. Se busca el primer nivel de la piramide con bastante de "lo que no esta delante", hasta
-		// el del desenfoque de este punto (no el de su mosaico): junto al borde de lo de delante, o detras de algo fino
-		// como un cable, es el fondo de al lado, casi nitido; una superficie apenas desenfocada no se emborrona por
-		// tener cerca algo muy desenfocado
+		// delante: lo que tapa, rellenado desde "lo que no esta delante" de alrededor. Se baja por la piramide desde el
+		// nivel del desenfoque de este punto (no el de su mosaico) hasta el mas fino, quedandose en cada sitio con el
+		// nivel mas fino que tiene datos y pasando de uno a otro poco a poco (sin saltos ni bloques): junto al borde de
+		// lo de delante, o detras de algo fino como un cable, es el fondo de al lado, casi nitido; mas adentro, cada
+		// vez mas difuso
 		int lmax = (int)ceil(log2(max(-s, 1.0))) + 1;
 		int l0 = 0;
 		if (fHistory > 0.5) {
@@ -879,12 +880,21 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 				l0 = min((int)floor(log2(max(abs(sh), 1.0))), lmax);
 			}
 		}
-		[loop] for (int l = l0; l <= lmax; ++l) {
+		float3 fc = 0;
+		float fa = 0.0;
+		[loop] for (int l = lmax; l >= l0; --l) {
 			float4 B;
 			if (s <= -12.0) B = tBackP2.SampleLevel(sLinear, uv0, (float)l);
 			else B = tBackP.SampleLevel(sLinear, uv0, (float)l);
-			if (B.a >= 0.6 || l == lmax) { far = float4(B.rgb / max(B.a, 1.0e-4), saturate(B.a * 4.0)); break; }
+			float3 bc = B.rgb / max(B.a, 1.0e-4);
+			if (l == lmax) { fc = bc; fa = saturate(B.a * 4.0); }
+			else {
+				float w = smooth01(0.3, 0.9, B.a);
+				fc = (fa > 1.0e-4) ? lerp(fc, bc, w) : bc;
+				fa = lerp(fa, 1.0, w);
+			}
 		}
+		far = float4(fc, fa);
 	}
 	uBokeh[id.xy] = float4(far.rgb * far.a, far.a);
 

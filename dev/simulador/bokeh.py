@@ -301,14 +301,17 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
     # delante del enfoque: lo que tapa (media de lo que no esta delante en una zona del tamano del desenfoque)
     # (el primer nivel de la piramide con bastante de "lo que no esta delante")
     lmax = np.ceil(np.log2(np.maximum(-s, 1.0))) + 1
-    vb, bcol, hecho = np.zeros((hh, hw)), np.zeros((hh, hw, 3)), np.zeros((hh, hw), bool)
-    for l in range(int(lmax.max()) + 1):
+    # (se baja por la piramide desde el nivel del desenfoque del punto, quedandose con el nivel mas fino que tiene datos)
+    vb, bcol = np.zeros((hh, hw)), np.zeros((hh, hw, 3))
+    for l in range(int(lmax.max()), -1, -1):
         Bk = np.where((s <= -12.0)[..., None], lod(back2P, uv0x, uv0y, np.full((hh, hw), float(l))),
                       lod(backP, uv0x, uv0y, np.full((hh, hw), float(l))))
-        nuevo = ~hecho & (s < -0.25) & ((Bk[..., 3] >= 0.6) | (l == lmax))
-        hecho |= nuevo
-        vb = np.where(nuevo, np.clip(Bk[..., 3] * 4, 0, 1), vb)
-        bcol = np.where(nuevo[..., None], Bk[..., :3] / np.maximum(Bk[..., 3:4], 1e-4), bcol)
+        bc = Bk[..., :3] / np.maximum(Bk[..., 3:4], 1e-4)
+        top = (l == lmax)
+        w = _sm(0.3, 0.9, Bk[..., 3]) * (l < lmax)
+        mez = np.where((vb > 1e-4)[..., None], bcol + (bc - bcol) * w[..., None], bc)
+        bcol = np.where(top[..., None], bc, np.where((l < lmax)[..., None], mez, bcol))
+        vb = np.where(top, np.clip(Bk[..., 3] * 4, 0, 1), np.where(l < lmax, vb + (1 - vb) * w, vb))
     far = np.where((s < -0.25)[..., None], np.concatenate([bcol * vb[..., None], vb[..., None]], axis=2), far)
     sn = np.maximum(nS / nn, 0.05)
     na = np.clip(nA / sn, 0, 1)

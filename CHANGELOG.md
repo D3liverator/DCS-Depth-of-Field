@@ -3,6 +3,20 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.2
+
+- **Relleno de lo tapado, más suave** (cuando no hay memoria de fotogramas anteriores): detrás del borde borroso de lo
+  muy cercano, el fondo inventado pasa poco a poco de lo que hay justo al lado a una media cada vez más amplia hacia
+  dentro. Antes cambiaba de golpe de una a otra, y podían verse bloques.
+
+Es un cambio pequeño: solo se nota donde lo de delante deja ver algo, y en la prueba la diferencia es de menos de un
+nivel de 255 de media. La textura fina del fondo no se puede inventar: eso solo lo da la memoria (`history`).
+
+Instalar: activa la nueva versión en OvGME (cambian `lensdof.dll` y `lensdof.hlsl`).
+
+Qué probar: la toma de la fila de personas con la cámara quieta desde el principio (sin memoria): los bordes de las
+personas cercanas, sin manchas ni bloques.
+
 ## v0.10.1
 
 - **Arreglo:** con *Color Grading* desactivado en las opciones de DCS el mod dejaba de actuar (no encontraba el paso

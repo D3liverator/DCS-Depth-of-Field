@@ -169,7 +169,7 @@ for frag in ('float2 e = float2(dir.x * lSqueeze, dir.y);', 'float m = th - seg 
              'float wdg = max(lRimWidth, 1.7724539 / sqrt((float)nf));', 'saturate(log2(1.0 + lumOf(c)) - 1.0)',
              'float ca1 = cov.g * smooth01(0.25, 1.0, cq) * dA * rg * rg / ((float)nn * max(cq * cq, 0.25));', 'float al = saturate(nA / sn);',
              'int b = (cq < 3.0) ? 0 : ((cq < 12.0) ? 1 : 2);', 'acc = acc * (1.0 - ak) + float4(ncol * ak, ak);',
-             'int lmax = (int)ceil(log2(max(-s, 1.0))) + 1;', 'if (B.a >= 0.6 || l == lmax)', 'log2(max(rg * sqrt(6.2831853 * tr / (float)nn), 1.0))', 'saturate(B.a * 4.0)',
+             'int lmax = (int)ceil(log2(max(-s, 1.0))) + 1;', 'float w = smooth01(0.3, 0.9, B.a);', 'fc = (fa > 1.0e-4) ? lerp(fc, bc, w) : bc;', 'log2(max(rg * sqrt(6.2831853 * tr / (float)nn), 1.0))', 'saturate(B.a * 4.0)',
              'float wb = 1.0 - smooth01(1.0, 3.0, -s);', 'float wb2 = 1.0 - smooth01(8.0, 12.0, -s);', 'if (s <= -12.0) B = tBackP2.SampleLevel(sLinear, uv0, (float)l);', 'float gap = length(float2(max(abs(dx) - 1, 0), max(abs(dy) - 1, 0)))',
              '(1.0 - saturate(t))', 'return saturate((l / max(ring, 1.0e-4) - 3.0) / 6.0) * saturate(log2(1.0 + l / max(stateAt(2).w, 1.0e-4)) - 1.0);',
              'else c.rgb *= 1.0 + lLights * 3.0 * g;'):

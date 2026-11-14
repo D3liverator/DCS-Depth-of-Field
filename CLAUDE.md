@@ -60,8 +60,10 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   delante y «todo lo que no está delante») como nivel 0 de tres pirámides (`g_pyr`, `GenerateMips`). El **fondo** recoge
   en su propio radio solo lo de detrás (`tFarP`, sin halos de lo enfocado). El **primer plano** recoge en el radio que
   llega a su mosaico de 16×16 (`CS_TileMax` + `CS_TileDilate`, `g_tile`) y su cobertura (alfa) se extiende sobre lo
-  enfocado; detrás de su borde se ve lo que tapa (`tBackP`: el primer nivel de la pirámide con bastante de «lo que no está
-  delante», hasta el del desenfoque del propio punto, no el del mosaico: v0.9.1). Las muestras del primer plano van con
+  enfocado; detrás de su borde se ve lo que tapa (`tBackP`: se baja por la pirámide desde el nivel del desenfoque del
+  propio punto, no el del mosaico, quedándose con el nivel más fino que tiene datos de «lo que no está delante» y
+  mezclando de uno a otro con `smooth01(0.3, 0.9, alfa)` (con umbrales más bajos prolonga la textura del borde hacia
+  dentro, en vetas): v0.9.1 y v0.10.2). Las muestras del primer plano van con
   radio lineal (más cerca del centro, peso `dA`, nivel de detalle por muestra) porque en un mosaico se mezclan
   desenfoques muy distintos, y su cobertura se divide por el área del disco con su forma (`nS`). Su color se acumula en tres franjas de CoC (menos
   de 3, de 3 a 12 y más de 12 px de media resolución) que se componen de menos a más desenfocada (v0.9.2); lo muy
