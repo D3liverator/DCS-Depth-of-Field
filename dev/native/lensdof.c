@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.10.2"
+#define LENSDOF_VERSION "0.10.3"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */

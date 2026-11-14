@@ -69,7 +69,9 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   de 3, de 3 a 12 y más de 12 px de media resolución) que se componen de menos a más desenfocada (v0.9.2); lo muy
   desenfocado usa `tBackP2` (t15, cuarta pirámide: todo lo que no está muy delante). Las muestras se toman al nivel de detalle
   de su separación (`lodFor`) y su número crece con el radio (`samplesFor`, hasta 3 × `samples`): sin ruido, sin rayas.
-  Composición: fondo (`g_bokeh2`, t4) y primer plano (`g_near2`, t6) premultiplicados, ampliados con bilineal.
+  Composición: fondo (`g_bokeh2`, t4) y primer plano (`g_near2`, t6) premultiplicados, ampliados con bilineal. Delante del
+  enfoque, donde `g_bokeh2` no tiene datos de lo de detrás, debajo va el propio primer plano desenfocado, nunca la
+  imagen nítida (se veía la silueta dura mientras el historial se olvidaba: v0.10.3, visto en un vídeo del usuario).
 - Perfiles de lente: la DLL los lee, calcula con `profParams()` los valores según lo cerrado que esté el diafragma y los
   pasa en el mismo cbuffer b0 (floats 20-31). La forma del disco es `shapeR()` en el hlsl. `dev/simulador/bokeh.py` es
   una copia en numpy de los shaders (para probar perfiles y sacar imágenes sin DCS): **si cambia el shader, cambiarlo

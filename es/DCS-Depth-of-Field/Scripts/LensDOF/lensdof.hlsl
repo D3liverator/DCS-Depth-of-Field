@@ -1148,9 +1148,15 @@ float3 dofAt(float2 uv, float4 st, float maxR, out float t)
 	float4 fb = tBokeh.SampleLevel(sLinear, uv, 0);
 	float3 farC = fb.rgb / max(fb.a, 1.0e-4);
 	float tf = saturate(abs(cs) - 0.5) * saturate(fb.a * 4.0);
-	float3 o = lerp(sharp, farC, tf);
-	// primer plano (premultiplicado): se extiende por encima de todo
 	float4 nb = tNear.SampleLevel(sLinear, uv, 0);
+	float3 o;
+	if (cs < 0.0) {
+		// delante del enfoque: debajo del primer plano va lo que tapa; donde no se sabe que hay, el propio primer plano
+		// desenfocado (nunca la imagen nitida de lo de delante: se veria su silueta dura a traves de su borde borroso)
+		float3 own = (nb.a > 1.0e-3) ? nb.rgb / nb.a : sharp;
+		o = lerp(sharp, lerp(own, farC, saturate(fb.a * 4.0)), saturate(-cs - 0.5));
+	} else o = lerp(sharp, farC, tf);
+	// primer plano (premultiplicado): se extiende por encima de todo
 	float a = saturate(nb.a);
 	o = lerp(o, nb.rgb / max(nb.a, 1.0e-4), a);
 	t = max(tf, a);

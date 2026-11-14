@@ -340,10 +340,15 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
     farU = fb[..., :3] / np.maximum(fa, 1e-4)[..., None]
     # detras del enfoque: el fondo desenfocado; delante: el fondo reconstruido (lo que tapa el borde desenfocado)
     tf = np.where(coc > 0, np.clip(coc - 0.5, 0, 1), np.clip(-coc - 0.5, 0, 1)) * np.clip(fa * 4, 0, 1)
-    base = color * (1 - tf[..., None]) + farU * tf[..., None]
     nb = bil(near, uu, vv)
     a = np.clip(nb[..., 3], 0, 1)
     nc = nb[..., :3] / np.maximum(nb[..., 3:4], 1e-4)
+    # delante del enfoque, donde no se sabe que hay detras: el propio primer plano desenfocado, no la imagen nitida
+    own = np.where((nb[..., 3] > 1e-3)[..., None], nc, color)
+    f4 = np.clip(fa * 4, 0, 1)[..., None]
+    g = np.clip(-coc - 0.5, 0, 1)[..., None]
+    base = np.where((coc < 0)[..., None], color * (1 - g) + (own * (1 - f4) + farU * f4) * g,
+                    color * (1 - tf[..., None]) + farU * tf[..., None])
     res = base * (1 - a[..., None]) + nc * a[..., None]
     t = np.maximum(tf, a)
     if L['glow'] > 0.001:

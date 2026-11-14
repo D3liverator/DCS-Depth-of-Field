@@ -3,6 +3,21 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.3
+
+- **Arreglo:** unos segundos después de dejar la cámara quieta, en el borde de lo muy cercano aparecía su propia
+  silueta nítida (una línea dura y trozos oscuros), y luego se iba. Pasaba mientras la memoria de lo tapado
+  (`history`) se iba olvidando: donde faltaba parte de «lo de detrás», el hueco se rellenaba con la imagen nítida de
+  lo de delante. Ahora se rellena con lo de delante ya desenfocado, así que no se ve ninguna silueta. Es el mismo
+  fallo que dejaba a veces una línea tenue en el borde.
+
+No lo he podido reproducir en la prueba de Wine (allí lo de delante tapa del todo): está arreglado por el análisis del
+vídeo. Para comparar con y sin memoria: `history = 0` en `LensDOF.cfg` (Ctrl+Mayús+F10 lo relee).
+
+Instalar: activa la nueva versión en OvGME (cambian `lensdof.dll` y `lensdof.hlsl`).
+
+Qué probar: la misma toma: acercar con el zoom, dejar la cámara quieta 20 s y mirar el borde de la persona cercana.
+
 ## v0.10.2
 
 - **Relleno de lo tapado, más suave** (cuando no hay memoria de fotogramas anteriores): detrás del borde borroso de lo
