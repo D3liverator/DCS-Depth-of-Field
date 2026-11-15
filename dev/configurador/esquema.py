@@ -96,7 +96,7 @@ PERFILES = [
         dict(k='ghost_b_size', t='num', min=0.003, max=0.5, step=0.001, label='Fantasma B: radio', desc='Fracción del ancho de la imagen.'),
         dict(k='ghost_b_tint', t='num', min=0, max=1, step=0.05, label='Fantasma B: color', desc='0 = crema, 0,5 = blanco, 1 = violeta.'),
         dict(k='veil', t='num', min=0, max=3, step=0.05, label='Velo', desc='Resplandor alrededor del sol y negros levantados.'),
-        dict(k='star', t='num', min=0, max=3, step=0.05, label='Estrella de difracción', desc='Una punta por cada lado recto del diafragma; crece al cerrarlo.'),
+        dict(k='star', t='num', min=0, max=3, step=0.05, label='Estrella de difracción', desc='Una punta por cada lado recto del diafragma; crece al cerrarlo. Solo en el sol.'),
         dict(k='streak', t='num', min=0, max=5, step=0.05, label='Raya anamórfica', desc='Raya horizontal de las luces fuertes.'),
         dict(k='streak_len', t='num', min=0.05, max=1, step=0.05, label='Largo de la raya', desc='Fracción del ancho de la imagen.'),
         dict(k='streak_tint', t='num', min=0, max=1, step=0.05, label='Color de la raya', desc='0 = azul, 1 = cálido.'),

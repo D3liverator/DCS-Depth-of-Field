@@ -325,6 +325,13 @@ try:
         if ft is not None and fm is not None:
             pu, la = (ft - fm)[60:85, 257:261].mean(), np.abs(ft - fm)[60:85, 238:246].mean()
             ok(pu > 8.0 and la < 0.15 * pu, 'estrella de difraccion: punta bajo el sol (+%.1f) y nada entre puntas (%.1f)' % (pu, la))
+        # v0.10.17: sin el sol de DCS (detras de la camara) los destellos siguen a la luz mas fuerte, pero sin estrella
+        ns = dict(LENSDOF_SIN_SOL='1')
+        gt, _ = dibujar('fxs_ns', 2, entorno=ns, profile='Prueba', perfil=pe, flare=2, **base)
+        gm, _ = dibujar('fxm_ns', 2, entorno=ns, profile='Prueba', perfil=pe, flare=0, **base)
+        if gt is not None and gm is not None:
+            pn = np.abs(gt - gm)[60:85, 257:261].mean()
+            ok(pn < 1.0, 'sin el sol (luz que no es el sol), sin estrella (%.1f)' % pn)
 
         def ancho(img):
             row = img[90]

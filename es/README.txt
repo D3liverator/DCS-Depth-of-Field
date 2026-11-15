@@ -1,4 +1,4 @@
-DCS-Depth-of-Field v0.10.16 - Deliverator
+DCS-Depth-of-Field v0.10.17 - Deliverator
 
 Profundidad de campo de camara de verdad para DCS World, tambien en la vista libre (F11):
 enfoca solo al avion mas proximo al centro de la imagen y desenfoca el fondo y lo de delante

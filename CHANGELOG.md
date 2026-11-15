@@ -3,6 +3,19 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.17
+
+- **La estrella de difracción sale solo en el sol** (lo pidió el usuario). Cuando el sol no está delante de la cámara, los
+  destellos siguen a la luz más fuerte de la imagen (un faro, un reflejo): esa luz conserva sus fantasmas y su velo, pero
+  ya no lleva estrella.
+- Nada más cambia. Los fantasmas siguen haciéndose más pequeños, más nítidos y más intensos al cerrar el diafragma, y
+  grandes y tenues a plena apertura: es lo que hacen las lentes de verdad.
+
+**Reinstalar:** el mod con OvGME (cambian `lensdof.dll` y `lensdof.hlsl`).
+
+**Probar:** una toma con el sol detrás de la cámara y una luz fuerte en la imagen (faros, reflejos): sin puntas de
+estrella. Con el sol en la imagen, la estrella sigue como antes.
+
 ## v0.10.16
 
 - **Vuelta atrás de la v0.10.15.** Calcular el primer plano muy desenfocado en uno de cada cuatro puntos no bajó el

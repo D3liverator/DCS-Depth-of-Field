@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.10.16
+# DCS-Depth-of-Field v0.10.17
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -146,7 +146,7 @@ Puedes cambiar los perfiles o añadir los tuyos (hasta 32) con estas claves:
 | `ghosts` | Intensidad de los fantasmas |
 | `ghost_a_gain`, `ghost_a_pos`, `ghost_a_size`, `ghost_a_tint` (y `ghost_b_…`) | Dos fantasmas puestos a mano: intensidad, sitio (1 = sobre el sol, −1 = enfrente), radio (fracción del ancho) y color (0 crema, 0,5 blanco, 1 violeta) |
 | `veil` | Velo: resplandor alrededor del sol y negros levantados |
-| `star` | Estrella de difracción (una punta por cada lado recto del diafragma; crece al cerrarlo) |
+| `star` | Estrella de difracción (una punta por cada lado recto del diafragma; crece al cerrarlo; solo en el sol) |
 | `streak`, `streak_len`, `streak_tint` | Raya horizontal de las luces fuertes, su largo (fracción del ancho) y su color (0 azul, 1 cálido) |
 
 Las **luces puntuales** desenfocadas (reflejos del sol en el metal, luces de navegación, focos) se dibujan una a una

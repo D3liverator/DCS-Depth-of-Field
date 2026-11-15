@@ -1304,8 +1304,9 @@ float3 flareAt(float2 uv)
 	acc *= eGhosts;
 	float2 ds = (uv - s3.xy) * float2(1.0, 1.0 / aspect);
 	float rs = length(ds);
-	// estrella de difraccion: una punta perpendicular a cada lado recto del diafragma (y su opuesta)
-	if (fStar > 1.0e-4 && lBlades >= 3.0) {
+	// estrella de difraccion: una punta perpendicular a cada lado recto del diafragma (y su opuesta); solo con el sol
+	// (v0.10.17, a peticion del usuario: en otras luces, como un faro, no queda bien). stateAt(4).w = el sol de DCS es la luz
+	if (fStar > 1.0e-4 && lBlades >= 3.0 && stateAt(4).w > 0.5) {
 		float seg = 6.2831853 / lBlades;
 		float th = atan2(ds.y, ds.x) - lRotation - seg * 0.5;
 		float hs = 0.5 * seg * ((frac(lBlades * 0.5) > 0.25) ? 0.5 : 1.0);	// laminas impares: el doble de puntas

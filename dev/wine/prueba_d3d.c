@@ -148,7 +148,8 @@ int main(int argc, char **argv) {
 	/* gSunDirV (direccion del sol en ejes de la camara, z hacia delante): hacia la luz fuerte de la escena (uv 0.8075, 0.2135) */
 	{ float su = argc > 6 ? (float)atof(argv[5]) : 0.8075f, sv = argc > 6 ? (float)atof(argv[6]) : 0.2135f;
 	  float sx = (su * 2 - 1) / xs, sy = (1 - sv * 2) / ys, n = sqrtf(sx * sx + sy * sy + 1);
-	  view[384] = sx / n; view[385] = sy / n; view[386] = 1 / n; }
+	  view[384] = sx / n; view[385] = sy / n; view[386] = 1 / n;
+	  if (getenv("LENSDOF_SIN_SOL")) view[384] = view[385] = view[386] = 0; }	/* sin sol: los destellos siguen a la luz mas fuerte */
 	D3D11_BUFFER_DESC bd; memset(&bd, 0, sizeof(bd)); bd.ByteWidth = sizeof(view); bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	D3D11_SUBRESOURCE_DATA srd = { view, 0, 0 };
 	ID3D11Buffer *viewCb; ID3D11Device_CreateBuffer(dev, &bd, &srd, &viewCb);
