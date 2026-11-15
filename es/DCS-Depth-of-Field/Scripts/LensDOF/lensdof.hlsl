@@ -495,6 +495,14 @@ int samplesFor(float rad)
 	return clamp((int)((float)n0 * max(1.0, rad / 10.0)), n0, min(256, 4 * n0));
 }
 
+// muestras del fondo: crecen mas despacio (v0.10.10). El fondo suele llenar la imagen y era casi todo el coste (registro
+// del usuario: 1,2-1,8 ms de 2); los bloques de la v0.10.6 eran del primer plano, que mezcla desenfoques distintos
+int samplesFar(float rad)
+{
+	int n0 = clamp((int)pSamples, 8, 256);
+	return clamp((int)((float)n0 * max(1.0, rad / 24.0)), n0, min(256, 3 * n0));
+}
+
 // nivel de detalle: el de la separacion entre muestras (cada muestra resume la zona que le toca)
 float lodFor(float rad, int n)
 {
@@ -848,7 +856,7 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 	float4 far = 0;
 	float c0 = (s >= 0.5) ? s : 0.0;
 	if (c0 >= 0.5) {
-		int nf = samplesFor(c0);
+		int nf = samplesFar(c0);
 		float Lf = lodFor(c0, nf);
 		float4 F0 = tFarP.Load(int3(id.xy, 0));
 		// el centro representa 1 px y cada muestra pi*c0^2/n px (si no, la luz queda como un punto en el centro del disco)

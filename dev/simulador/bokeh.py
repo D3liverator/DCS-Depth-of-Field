@@ -178,6 +178,11 @@ def muestras(rad, n0):
     return np.clip((n0 * np.maximum(1.0, rad / 10.0)).astype(int), n0, min(256, 4 * n0))
 
 
+def muestras_fondo(rad, n0):
+    """muestras del fondo: copia de samplesFar() del hlsl"""
+    return np.clip((n0 * np.maximum(1.0, rad / 24.0)).astype(int), n0, min(256, 3 * n0))
+
+
 def nivel(rad, n):
     """nivel de detalle: el de la separacion entre muestras (copia de lodFor() del hlsl)"""
     return np.log2(np.maximum(rad * 1.7724539 / np.sqrt(n), 1.0))
@@ -243,7 +248,7 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
     c0 = np.where(s >= 0.5, s, 0.0)
     uv0x, uv0y = (hx + 0.5) / hw, (hy + 0.5) / hh
     ctr = farP[0][hy, hx]
-    nf = muestras(c0, samples)
+    nf = muestras_fondo(c0, samples)
     Lf = nivel(c0, nf)
     w0 = 1.0 / np.maximum(c0 * c0, 0.25) * nf / (math.pi * np.maximum(c0 * c0, 0.25))
     if L['obs'] > 0:
