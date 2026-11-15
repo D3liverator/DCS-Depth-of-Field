@@ -101,6 +101,19 @@ def ringK(dx, dy, spx, spy, L):
     return np.minimum(np.maximum(b + np.sqrt(np.maximum(b * b - (c2x * c2x + c2y * c2y) + 1, 0)), 0), 1.0)
 
 
+def nearArea(rn, spx, spy, L):
+    """Copia de nearArea() del hlsl: area relativa del disco del primer plano con su forma (12 direcciones)."""
+    rg = rn + 1.0
+    acc = np.zeros_like(rn)
+    for i in range(12):
+        a = (i + 0.5) * 0.52359878
+        sh = shapeR(np.full(rn.shape, math.cos(a)), np.full(rn.shape, math.sin(a)), spx, spy, L)
+        b = rn * sh / rg
+        e = (rn * sh + 1.0) / rg
+        acc += b * b + rg * (e * (e * e - b * b) - 0.66666667 * (e * e * e - b * b * b))
+    return acc / 12.0
+
+
 TILE = 16        # lado de los mosaicos del primer plano (px de media resolucion)
 
 
@@ -264,7 +277,6 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
     nG = np.zeros((3, hh, hw, 3))
     nB = np.zeros((3, hh, hw))
     nA = np.zeros((hh, hw))
-    nS = np.zeros((hh, hw))
     for i in range(int(max(nf.max(), nn.max()))):
         fk = i + 0.5
         a = fk * 2.39996323
@@ -294,7 +306,6 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
             rg = rn + 1.0
             r = rg * tr
             dA = 2.0 * tr
-            nS += np.clip(rn * R0 - r + 1.0, 0, 1) * dA * mn
             fqx, fqy = mirror(hx + dx * r, hw - 1), mirror(hy + dy * r, hh - 1)
             cqs = s[np.round(fqy).astype(int), np.round(fqx).astype(int)]
             cq = np.maximum(-cqs, 0)
@@ -331,7 +342,7 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
         bcol = np.where(top[..., None], bc, np.where((l < lmax)[..., None], mez, bcol))
         vb = np.where(top, np.clip(Bk[..., 3] * 4, 0, 1), np.where(l < lmax, vb + (1 - vb) * w, vb))
     far = np.where((s < -0.25)[..., None], np.concatenate([bcol * vb[..., None], vb[..., None]], axis=2), far)
-    sn = np.maximum(nS / nn, 0.05)
+    sn = np.maximum(nearArea(rn, hsx, hsy, L), 0.05)
     na = np.clip(nA / sn, 0, 1)
     acc = np.zeros((hh, hw, 4))
     for b in range(3):

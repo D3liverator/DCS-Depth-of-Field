@@ -160,7 +160,7 @@ ok(not enf.any() or np.abs(i1[enf] - i0[enf]).max() < 1e-6, 'mas bokeh en las lu
 # el simulador sigue al hlsl
 hlsl = open(os.path.join(B.LENS, 'lensdof.hlsl')).read()
 for frag in ('float2 e = float2(dir.x * lSqueeze, dir.y);', 'float m = th - seg * floor(th / seg) - seg * 0.5;',
-             'float2 c2 = -sp * lCatEye;', 'return min(t, 1.0);', '* ringK(-dir, sp), lRimBack * wsc', 'rad / 10.0)), nmin, min(256, 4 * n0))', 'int nmin = min(n0, 8 + (int)(4.7123890 * rad * rad));', 'rad / 24.0)), nmin, min(256, 3 * n0))', 'int nf = samplesFar(c0);', 'rad * 1.7724539 / sqrt((float)n)',
+             'float2 c2 = -sp * lCatEye;', 'acc += b * b + rg * (e * (e * e - b * b) - 0.66666667 * (e * e * e - b * b * b));', 'float sn = max(nearArea(rn, sp), 0.05);', 'return min(t, 1.0);', '* ringK(-dir, sp), lRimBack * wsc', 'rad / 10.0)), nmin, min(256, 4 * n0))', 'int nmin = min(n0, 8 + (int)(4.7123890 * rad * rad));', 'rad / 24.0)), nmin, min(256, 3 * n0))', 'int nf = samplesFar(c0);', 'rad * 1.7724539 / sqrt((float)n)',
              '(float)nf / (3.14159265 * c0 * c0 * max(c0 * c0, 0.25))', 'float ce = min(max(cqs, 0.0), c0);',
              'float m = 1.0 - lSwirl * smooth01(0.08, 0.5, rho);', 'float dt = dir.x * u.y - dir.y * u.x;',
              'float w = (rim >= 0.0) ? 1.0 + rim * 2.0 * e : 1.0 + rim * smooth01(1.0 - max(wd, 0.5), 1.0, x);',

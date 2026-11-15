@@ -274,6 +274,24 @@ float shapeR(float2 dir, float2 sp)
 	return r;
 }
 
+// Area (relativa) del disco del primer plano de radio rn con su forma (ojo de gato, remolino, laminas) para la luz en
+// sp, con el reparto de la recogida (radio lineal, peso 2t, borde suave de 1 px): la integral en el radio esta hecha a
+// mano y solo se recorren 12 direcciones (v0.10.13: antes se sumaba en cada muestra, shapeR incluido, tambien en las
+// que no eran de delante, y era casi todo el coste del desenfoque: 1,6 de 1,9 ms en el registro del usuario)
+float nearArea(float rn, float2 sp)
+{
+	float rg = rn + 1.0;
+	float acc = 0.0;
+	[unroll] for (int i = 0; i < 12; ++i) {
+		float a = ((float)i + 0.5) * 0.52359878;
+		float sh = shapeR(float2(cos(a), sin(a)), sp);
+		float b = rn * sh / rg;				// hasta aqui cuenta entero
+		float e = (rn * sh + 1.0) / rg;		// aqui llega a cero
+		acc += b * b + rg * (e * (e * e - b * b) - 0.66666667 * (e * e * e - b * b * b));
+	}
+	return acc / 12.0;
+}
+
 // Espejos (lObstruct > 0): el ojo de gato recorta la rosquilla sin deformarla, y hacia los bordes de la imagen queda
 // una media luna (v0.10.8). Devuelve por cuanto hay que multiplicar el radio relativo x = r / (R * shapeR) para que
 // el aro y el hueco se midan en el disco sin recortar
@@ -934,7 +952,7 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 		[unroll] for (int b0 = 0; b0 < 3; ++b0) { nC[b0] = 0; nW[b0] = 0; nG[b0] = 0; nB[b0] = 0; }
 		float wdn = max(lRimWidth, 1.7724539 / sqrt((float)nn));
 		float wsn = (lRimFront > 0.0) ? lRimWidth / wdn : 1.0;
-		float nA = 0.0, nS = 0.0;
+		float nA = 0.0;
 		float rg = rn + 1.0;				// el borde suave de los discos llega 1 px mas alla de su radio
 		int nnl = (pDebug > 5.5) ? 0 : nn;						// prueba de coste
 		[loop] for (int i = 0; i < nnl; ++i) {
@@ -947,12 +965,11 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 			float dA = 2.0 * tr;
 			float a = fk * 2.39996323;
 			float2 dir = float2(cos(a), sin(a));
-			float sh = shapeR(-dir, sp);
-			nS += saturate(rn * sh - r + 1.0) * dA;		// area del disco con su forma (ojo de gato, remolino)
 			float2 fq = mirrorHalf(float2(id.xy) + dir * r);
 			float cqs = tHalf.Load(int3(clamp(int2(round(fq)), int2(0, 0), lim), 0)).a * 0.5;
-			if (cqs >= -0.25) continue;
+			if (cqs >= -0.25) continue;				// no es de delante: nada mas que hacer con esta muestra
 			float cq = -cqs;
+			float sh = shapeR(-dir, sp);
 			float4 N = tNearP.SampleLevel(sLinear, (fq + 0.5) * inv, log2(max(rg * sqrt(6.2831853 * tr / (float)nn), 1.0)));
 			float R = cq * sh;
 			float rimw = discW(saturate(r / max(R, 1.0e-3)) * ringK(-dir, sp), lRimFront * wsn, lCoreFront, wdn);
@@ -976,7 +993,7 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 			nA += ca1;
 		}
 		// la cobertura no depende de la forma del disco: algo grande delante tapa del todo aunque el disco este recortado
-		float sn = max(nS / (float)nn, 0.05);
+		float sn = max(nearArea(rn, sp), 0.05);		// area del disco con su forma
 		float al = saturate(nA / sn);
 		// color: de la franja menos desenfocada a la mas, cada una sobre las anteriores; la cobertura es la del total
 		float4 acc = 0;

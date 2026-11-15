@@ -3,6 +3,22 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.13
+
+- **El desenfoque del primer plano cuesta mucho menos** (o eso espero: hay que medirlo). La prueba de coste del
+  usuario lo deja claro: en la toma muy desenfocada, de 1,75-1,9 ms del paso `desenfoque`, el primer plano se lleva
+  1,6 y el fondo solo 0,15. Por eso recortar muestras del fondo (v0.10.10) no sirvió de nada.
+- La causa: en cada muestra del primer plano se calculaba la forma del disco de la lente (láminas, ojo de gato,
+  remolino) para medir su área, también en las muestras que no eran de delante, que son casi todas. Ahora ese área se
+  calcula una vez por punto (12 direcciones, con la suma en el radio hecha a mano) y una muestra que no es de delante
+  no hace nada más.
+- La imagen no debería cambiar (en el simulador, las mismas pruebas pasan igual).
+
+**Reinstalar:** el mod con OvGME (cambian `lensdof.dll` y `lensdof.hlsl`).
+
+**Probar:** otra vez `debug = 5` en la toma muy desenfocada y mandar el `LensDOF.log`. Con `debug = 0`, mirar que los
+bordes borrosos de lo que está delante del enfoque se vean como antes.
+
 ## v0.10.12
 
 - **Prueba de coste** (`debug = 5`), para saber qué parte del desenfoque gasta el tiempo. Los registros del usuario dicen
