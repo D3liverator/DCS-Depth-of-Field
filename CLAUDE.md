@@ -124,7 +124,9 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   No está en el simulador; prueba en Wine con `LENSDOF_CAMARA=1` (escena `fila`). En DCS el movimiento llega bien, pero
   el usuario prefiere `history = 0` (se ve igual y sin problemas): **apagado por defecto** desde la v0.10.4.
 - Catadióptrico (v0.9): `obstruction` (b0 float 47, `lObstruct`) apaga el centro del disco dentro de `discW()` (shader,
-  simulador y configurador) y `fixed` deja el número f en `fopen` (`fEffOf`, `apertureStep`).
+  simulador y configurador) y `fixed` deja el número f en `fopen` (`fEffOf`, `apertureStep`). Con `obstruction` el ojo
+  de gato recorta la rosquilla sin deformarla (`ringK()`, v0.10.8: medias lunas hacia los bordes; shader, simulador y
+  configurador).
 - Transiciones (v0.7): `animStart` / `animTick` (lista `g_anim`) llevan un ajuste numérico a su valor en `s` segundos
   (`fnumber` en escala logarítmica); `profileTo(i, s)` mezcla dos perfiles (`g_profFrom`, `blendT`): `profParams` y
   `fxParams` interpolan, las láminas cambian a mitad de camino y la redondez sube a 1 en el centro. `setKey()` = todas

@@ -390,9 +390,15 @@ var NUC = (function () {
     }
     return r;
   }
+  // copia de ringK() del hlsl: en los espejos el ojo de gato recorta la rosquilla sin deformarla (media luna)
+  function ringK(dx, dy, spx, spy, L) {
+    if (!(L.obs > 0) || !(L.cat > 0)) return 1;
+    var c2x = -spx * L.cat, c2y = -spy * L.cat, b = dx * c2x + dy * c2y;
+    return Math.min(Math.max(b + Math.sqrt(Math.max(b * b - (c2x * c2x + c2y * c2y) + 1, 0)), 0), 1);
+  }
   return { parseCfg: parseCfg, writeCfg: writeCfg, parseProfiles: parseProfiles, writeProfiles: writeProfiles,
     profGet: profGet, profSet: profSet, profDesc: profDesc, profSetDesc: profSetDesc, asciiName: asciiName, asciiText: asciiText,
-    fmt: fmt, lensParams: lensParams, shapeR: shapeR, clamp: clamp, discW: discW, caScale: caScale, irisR: irisR, ghostsOf: ghostsOf, sm01: sm01 };
+    fmt: fmt, lensParams: lensParams, shapeR: shapeR, ringK: ringK, clamp: clamp, discW: discW, caScale: caScale, irisR: irisR, ghostsOf: ghostsOf, sm01: sm01 };
 })();
 if (typeof module !== 'undefined') module.exports = NUC;
 </script>
@@ -651,10 +657,11 @@ function drawPrev() {
       var dx = x + 0.5 - l.x, dy = y + 0.5 - l.y, r = Math.sqrt(dx * dx + dy * dy);
       var dir = r > 1e-6 ? [dx / r, dy / r] : [1, 0];
       var Rs = R * NUC.shapeR(dir[0], dir[1], s[0], s[1], L);
+      var rk = NUC.ringK(dir[0], dir[1], s[0], s[1], L);
       var o = (y * W + x) * 3;
       for (var ch = 0; ch < 3; ch++) {
         var Rc = Rs * cs[ch];
-        acc[o + ch] += NUC.clamp(Rc - r + 1, 0, 1) * NUC.discW(NUC.clamp(r / Math.max(Rc, 1e-3), 0, 1), rim, core, wd, L.obs) * e * l.c[ch] * 0.12 / (1 - L.obs * L.obs);
+        acc[o + ch] += NUC.clamp(Rc - r + 1, 0, 1) * NUC.discW(NUC.clamp(r / Math.max(Rc, 1e-3), 0, 1) * rk, rim, core, wd, L.obs) * e * l.c[ch] * 0.12 / (1 - L.obs * L.obs);
       }
     }
   });

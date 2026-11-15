@@ -274,6 +274,18 @@ float shapeR(float2 dir, float2 sp)
 	return r;
 }
 
+// Espejos (lObstruct > 0): el ojo de gato recorta la rosquilla sin deformarla, y hacia los bordes de la imagen queda
+// una media luna (v0.10.8). Devuelve por cuanto hay que multiplicar el radio relativo x = r / (R * shapeR) para que
+// el aro y el hueco se midan en el disco sin recortar
+float ringK(float2 dir, float2 sp)
+{
+	if (lObstruct <= 0.0 || lCatEye <= 0.0) return 1.0;
+	float2 c2 = -sp * lCatEye;
+	float b = dot(dir, c2);
+	float t = max(b + sqrt(max(b * b - dot(c2, c2) + 1.0, 0.0)), 0.0);
+	return min(t, 1.0);
+}
+
 // Aberracion cromatica del bokeh: cuanto mayor (o menor) es el disco de cada color. lCA > 0: borde verde detras del
 // enfoque y magenta delante (lentes corregidas); lCA < 0: borde calido (rojo y amarillo) detras y azulado delante
 // (tripletes y lentes sencillas, como el Trioplan)
@@ -595,7 +607,7 @@ float4 PS_Spr(SprOut i) : SV_Target0
 	if (cov.r + cov.g + cov.b <= 0.0) discard;
 	float rim = back ? lRimBack : lRimFront, core = back ? lCoreBack : lCoreFront;
 	float wd = max(lRimWidth, 1.5 / max(R, 1.0));			// el aro, de 1,5 px como poco
-	float3 x = saturate(r / max(Rc, 1.0e-3));
+	float3 x = saturate(r / max(Rc, 1.0e-3)) * ringK(dir, sp);
 	float3 w = cov * float3(discW(x.r, rim, core, wd), discW(x.g, rim, core, wd), discW(x.b, rim, core, wd));
 	// la energia se reparte en el disco (su area por la media del reparto)
 	float mw = (1.0 + max(rim, 0.0) * 2.0 * lRimWidth * (1.0 - 0.5 * lRimWidth) + 0.5 * core) * (1.0 - lObstruct * lObstruct);
@@ -857,7 +869,7 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 			float ce = min(max(cqs, 0.0), c0);			// lo de detras no se desenfoca por encima
 			float4 F = tFarP.SampleLevel(sLinear, (fq + 0.5) * inv, Lf);
 			float R = ce * shapeR(-dir, sp);			// forma del disco de la luz q vista desde aqui
-			float rimw = discW(saturate(r / max(R, 1.0e-3)), lRimBack * wsc, lCoreBack, wdg);
+			float rimw = discW(saturate(r / max(R, 1.0e-3)) * ringK(-dir, sp), lRimBack * wsc, lCoreBack, wdg);
 			// aberracion cromatica: detras, el borde verde es mayor
 			float3 g = saturate(R * caScale(true) - r + 1.0) * (rimw / max(ce * ce, 0.25));
 			accC += F.rgb * g;
@@ -930,7 +942,7 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 			float cq = -cqs;
 			float4 N = tNearP.SampleLevel(sLinear, (fq + 0.5) * inv, log2(max(rg * sqrt(6.2831853 * tr / (float)nn), 1.0)));
 			float R = cq * sh;
-			float rimw = discW(saturate(r / max(R, 1.0e-3)), lRimFront * wsn, lCoreFront, wdn);
+			float rimw = discW(saturate(r / max(R, 1.0e-3)) * ringK(-dir, sp), lRimFront * wsn, lCoreFront, wdn);
 			// aberracion cromatica: delante, el borde rojo y azul son mayores
 			float3 cov = saturate(R * caScale(false) - r + 1.0);
 			float3 g = cov * (rimw * dA / max(cq * cq, 0.25));

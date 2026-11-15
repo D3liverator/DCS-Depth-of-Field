@@ -92,6 +92,15 @@ def shapeR(dx, dy, spx, spy, L):
     return r
 
 
+def ringK(dx, dy, spx, spy, L):
+    """Copia de ringK() del hlsl: en los espejos el ojo de gato recorta la rosquilla sin deformarla (media luna)."""
+    if L['obs'] <= 0 or L['cat'] <= 0:
+        return 1.0
+    c2x, c2y = -spx * L['cat'], -spy * L['cat']
+    b = dx * c2x + dy * c2y
+    return np.minimum(np.maximum(b + np.sqrt(np.maximum(b * b - (c2x * c2x + c2y * c2y) + 1, 0)), 0), 1.0)
+
+
 TILE = 16        # lado de los mosaicos del primer plano (px de media resolucion)
 
 
@@ -254,6 +263,7 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
         a = fk * 2.39996323
         dx, dy = math.cos(a), math.sin(a)
         R0 = shapeR(np.full((hh, hw), -dx), np.full((hh, hw), -dy), hsx, hsy, L)
+        RK = ringK(np.full((hh, hw), -dx), np.full((hh, hw), -dy), hsx, hsy, L)
         # fondo: radio propio
         mf = (i < nf) & (c0 >= 0.5)
         if mf.any():
@@ -265,7 +275,7 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
             R = ce * R0
             wdg = np.maximum(L['rimW'], 1.7724539 / np.sqrt(nf))
             wsc = np.where(L['rimB'] > 0, L['rimW'] / wdg, 1.0)
-            rimw = discW(np.clip(r / np.maximum(R, 1e-3), 0, 1), L['rimB'] * wsc, L['coreB'], wdg, L['obs'])
+            rimw = discW(np.clip(r / np.maximum(R, 1e-3), 0, 1) * RK, L['rimB'] * wsc, L['coreB'], wdg, L['obs'])
             g = np.clip(R[..., None] * caScale(L, True) - r[..., None] + 1, 0, 1) * (rimw / np.maximum(ce * ce, 0.25))[..., None]
             g = g * mf[..., None]
             accC += F[..., :3] * g
@@ -285,7 +295,7 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
             R = cq * R0
             wdn = np.maximum(L['rimW'], 1.7724539 / np.sqrt(nn))
             wsn = np.where(L['rimF'] > 0, L['rimW'] / wdn, 1.0)
-            rimw = discW(np.clip(r / np.maximum(R, 1e-3), 0, 1), L['rimF'] * wsn, L['coreF'], wdn, L['obs'])
+            rimw = discW(np.clip(r / np.maximum(R, 1e-3), 0, 1) * RK, L['rimF'] * wsn, L['coreF'], wdn, L['obs'])
             cov = np.clip(R[..., None] * caScale(L, False) - r[..., None] + 1, 0, 1) * ((cqs < -0.25) & mn)[..., None]
             g = cov * (rimw * dA / np.maximum(cq * cq, 0.25))[..., None]
             ca1 = cov[..., 1] * _sm(0.25, 1.0, cq) * dA * rg * rg / (nn * np.maximum(cq * cq, 0.25))

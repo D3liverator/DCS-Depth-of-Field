@@ -249,8 +249,10 @@ try:
            'sin LUT: el efecto se aplica igual que con ella (diferencia %.2f; con la imagen sin efecto %.2f)' % (np.abs(sl - cl).mean(), np.abs(sl - imgs[0]).mean()))
 
     # catadioptrico (v0.9): las luces desenfocadas son rosquillas (zonas oscuras rodeadas de luz); sin espejo, discos llenos
-    c1, _ = dibujar('cata1', 2, entorno=en, profile='Kase Reflex 200', **lu)
-    c0, _ = dibujar('cata0', 2, entorno=en, profile='Prueba', perfil=('Kase Reflex 200', dict(obstruction=0)), **lu)
+    # (con poco ojo de gato: con el del perfil, hacia los bordes son medias lunas, v0.10.8, y no encierran un hueco)
+    c1, _ = dibujar('cata1', 2, entorno=en, profile='Prueba', perfil=('Kase Reflex 200', dict(cateye=0.15)), **lu)
+    c0, _ = dibujar('cata0', 2, entorno=en, profile='Prueba', perfil=('Kase Reflex 200', dict(obstruction=0, cateye=0.15)), **lu)
+    cm, _ = dibujar('cata2', 2, entorno=en, profile='Kase Reflex 200', **lu)
     if c1 is not None and c0 is not None:
         try:
             from scipy import ndimage
@@ -261,6 +263,9 @@ try:
                 return int((ndimage.binary_fill_holes(m) & ~m).sum())
             h1, h0 = huecos(c1), huecos(c0)
             ok(h1 > 150 and h1 > 5 * h0, 'catadioptrico: discos en rosquilla (%d px de hueco frente a %d sin espejo)' % (h1, h0))
+            if cm is not None:
+                hm = huecos(cm)
+                ok(hm < 0.8 * h1, 'catadioptrico: con el ojo de gato del perfil, medias lunas (menos huecos cerrados: %d frente a %d)' % (hm, h1))
         except ImportError:
             print('aviso: sin scipy no se prueba la rosquilla')
 

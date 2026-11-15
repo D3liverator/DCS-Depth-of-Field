@@ -3,6 +3,21 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.8
+
+- **Kase Reflex 200: medias lunas hacia los bordes** (lo pidió el usuario, como en sus fotos de referencia). En los
+  perfiles de espejos (`obstruction` mayor que 0) el ojo de gato (`cateye`) ya no encoge la rosquilla entera: la
+  recorta por un lado, y hacia los bordes de la imagen queda una media luna. En el centro siguen siendo anillos
+  completos. El perfil sube `cateye` a 0.8.
+- Los demás perfiles no cambian. El configurador dibuja lo mismo en su vista previa.
+
+Comprobado en el simulador (anillos en el centro, medias lunas en los bordes); no lo he visto en DCS.
+
+**Reinstalar:** el mod con OvGME (cambian `lensdof.dll`, `lensdof.hlsl` y `LensDOF_perfiles.cfg`).
+
+**Probar:** Kase Reflex 200 con luces o reflejos desenfocados repartidos por la imagen: anillos en el centro y medias
+lunas en los bordes. Mirar hacia qué lado se abren y si el corte queda demasiado fuerte (se baja con `cateye`).
+
 ## v0.10.7
 
 Cuatro perfiles reajustados con las fotos de referencia del usuario (solo cambian valores de `LensDOF_perfiles.cfg`):
