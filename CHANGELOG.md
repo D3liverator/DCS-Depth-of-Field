@@ -3,6 +3,20 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.5
+
+- **Arreglo: la estrella y el velo del destello iban de un lado a otro cuando el sol no está en la imagen** (vídeo
+  del usuario: dos aviones con los faros encendidos; el destello aparecía en la pista vacía, entre los dos, y se
+  paseaba de uno a otro). Sin sol, el destello se ponía en el centro de todas las luces fuertes de la imagen. Ahora
+  sigue a **una sola luz**: se queda con ella mientras siga ahí y solo cambia a otra si es el doble de fuerte; al
+  cambiar salta de golpe y su brillo sube desde cero, sin cruzar la imagen.
+- Con el sol en la imagen no cambia nada.
+
+**Reinstalar:** el mod con OvGME (cambian `lensdof.dll` y `lensdof.hlsl`).
+
+**Probar:** la misma toma del vídeo (aviones con faros en la pista, sol fuera de la imagen): la estrella debe quedarse
+sobre el faro de un avión y no aparecer sobre la pista vacía.
+
 ## v0.10.4
 
 - **La memoria de lo tapado (`history`) queda apagada por defecto** (lo pidió el usuario: sin ella el desenfoque se ve

@@ -88,7 +88,9 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   media resolución). Raya en tres pasadas (1, 9, 81 px) con pesos en tienda, sin ondas. Fantasmas (v0.5.3): no salen
   de la imagen. Su posición es la del sol proyectado con `gSunDirV` (cPerView; ejes de cámara, z hacia delante, como
   `PostEffects\lensGhosts.hlsl` de DCS); `CS_SunReduce` suma la luz fuerte a menos del 6 % del ancho del sol (brillo y
-  color, suavizados 0,12 s, `uState[12..19]`). Sin `gSunDirV` válido, el centro de las luces fuertes. `flareAt()`
+  color, suavizados 0,12 s, `uState[12..19]`). Sin `gSunDirV` válido se sigue una sola luz (v0.10.5: la del
+  fotograma anterior mientras su zona tenga una luz de al menos la mitad que la más fuerte de la imagen, `gsM`; si no,
+  salta a la más fuerte con brillo cero; antes era el centro de todas y se paseaba entre dos aviones). `flareAt()`
   dibuja los fantasmas del cbuffer b1 (forma del diafragma, `irisR`) en la línea sol-centro.
 - Stencil de DCS (`common/stencil.hlsl`): bits 3-5 = tipo de superficie (1 = modelo, 5 = cabina, 7 = vacío); vista
   `X32_TYPELESS_G8X24_UINT`.
