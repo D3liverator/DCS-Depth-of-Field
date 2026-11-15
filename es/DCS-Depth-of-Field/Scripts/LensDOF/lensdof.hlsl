@@ -1106,7 +1106,6 @@ void CS_GBlur(uint3 id : SV_DispatchThreadID)
 #define SR 16
 groupshared float4 gsA[SR * SR];	// suma de luminancia, x, y, luminancia cerca del sol
 groupshared float4 gsC[SR * SR];	// suma de color (cerca del sol o de la luz que se sigue)
-groupshared float4 gsM[SR * SR];	// sin sol: luz mas fuerte de la imagen (luminancia, x, y) y la mas fuerte de la zona
 
 // posicion del sol en uv; w = 1 si la direccion es valida y el sol esta delante de la camara
 float4 sunScreen()
@@ -1128,12 +1127,10 @@ void CS_SunReduce(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 {
 	float4 sun = sunScreen();
 	float rad = 0.06 * pHalf.x;						// zona del sol: 6 % del ancho
-	// sin sol se sigue UNA luz (la del fotograma anterior), no el centro de todas: con dos aviones el centro caia
-	// en la pista vacia y se paseaba de uno a otro (v0.10.5, video del usuario)
+	// (sin sol no hay destellos: la zona da igual)
 	float2 sunPx = ((sun.w > 0.5) ? sun.xy : float2(uState[12], uState[13])) * pHalf;
 	float4 a = 0;
 	float4 cc = 0;
-	float4 mm = 0;
 	for (uint y = gt.y; y < (uint)pHalf.y; y += SR) {
 		for (uint x = gt.x; x < (uint)pHalf.x; x += SR) {
 			float3 c = tFlare.Load(int3(x, y, 0)).rgb;
@@ -1142,20 +1139,13 @@ void CS_SunReduce(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 			float near = (length(p - sunPx) < rad) ? 1.0 : 0.0;
 			a += float4(l, l * p.x, l * p.y, 1.0) * near;
 			cc.rgb += c * near;
-			if (l > mm.x) mm.xyz = float3(l, p);
-			mm.w = max(mm.w, l * near);
 		}
 	}
-	gsA[gi] = a; gsC[gi] = cc; gsM[gi] = mm;
+	gsA[gi] = a; gsC[gi] = cc;
 	GroupMemoryBarrierWithGroupSync();
 	[unroll] for (uint s2 = SR * SR / 2; s2 > 0; s2 >>= 1) {
 		if (gi < s2) {
 			gsA[gi] += gsA[gi + s2]; gsC[gi] += gsC[gi + s2];
-			float4 m2 = gsM[gi + s2];
-			float4 m1 = gsM[gi];
-			if (m2.x > m1.x) m1.xyz = m2.xyz;
-			m1.w = max(m1.w, m2.w);
-			gsM[gi] = m1;
 		}
 		GroupMemoryBarrierWithGroupSync();
 	}
@@ -1170,22 +1160,11 @@ void CS_SunReduce(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 		e = t.x;
 		smoothT = 0.12;
 	} else {
-		float4 m = gsM[0];
-		float2 pp = float2(uState[12], uState[13]);
-		bool had = uState[15] > 0.5;
-		e = t.x;
+		// sin el sol delante de la camara no hay destellos: se apagan donde estaban (v0.10.18, a peticion del usuario:
+		// solo los da el sol; antes seguian a la luz mas fuerte de la imagen, un faro o un reflejo)
+		pos = (uState[15] > 0.5) ? float2(uState[12], uState[13]) : float2(0.5, 0.5);
+		e = 0.0;
 		smoothT = 0.25;
-		if (had && m.w > 0.0 && m.w >= 0.5 * m.x) {
-			// la luz seguida sigue ahi y no hay otra el doble de fuerte: va con ella
-			pos = lerp(pp, t.yz / max(t.x, 1.0e-6) / pHalf, saturate(1.0 - exp(-pDt / 0.08)));
-		} else if (m.x > 0.0) {
-			// otra luz: salta a ella de golpe y su brillo sube desde cero (nunca cruza la imagen)
-			pos = m.yz / pHalf;
-			e = 0.0;
-			if (had) { stateSet(3, float4(pos, 0.0, 1.0)); stateSet(4, float4(uState[16], uState[17], uState[18], 0.0)); return; }
-		} else {
-			pos = had ? pp : float2(0.5, 0.5);			// no hay luces: se apaga donde estaba
-		}
 	}
 	float q = saturate(e / (thr * 200.0));			// el sol entero: 1; un reflejo pequeno: casi 0
 	float3 col = gsC[0].rgb / max(lumOf(gsC[0].rgb), 1.0e-6);

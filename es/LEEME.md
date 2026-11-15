@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.10.17
+# DCS-Depth-of-Field v0.10.18
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -172,8 +172,8 @@ Además del desenfoque, cada perfil trae los efectos de su lente sobre toda la i
     lámina si son pares y el doble si son impares;
   - en el perfil Anamorfico, una **raya horizontal** cálida.
 
-  Solo dan destellos las luces pequeñas que son mucho más brillantes que la media de la imagen y que su entorno: el
-  sol y sus reflejos pequeños. El cielo junto al sol, las nubes o un reflejo grande en la cabina no los dan.
+  Los destellos los da solo el sol: con el sol detrás de la cámara no hay ninguno. Y solo cuando es una luz pequeña
+  mucho más brillante que la media de la imagen y que su entorno (el sol o sus reflejos pequeños junto a él). El cielo junto al sol, las nubes o un reflejo grande en la cabina no los dan.
 - **Respiración de foco:** la imagen se amplía un poco al enfocar cerca y vuelve al enfocar lejos. Se nota en los
   cambios de enfoque. El enfoque ya va suavizado, así que la respiración también.
 

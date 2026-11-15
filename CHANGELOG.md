@@ -3,6 +3,19 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.18
+
+- **Los destellos (fantasmas, velo y estrella) los da solo el sol** (lo pidió el usuario). Con el sol detrás de la cámara,
+  hasta ahora seguían a la luz más fuerte de la imagen: un reflejo en un vehículo o un faro, y los círculos rosados iban
+  saltando de un reflejo a otro (vídeo del usuario). Ahora, sin el sol, se apagan en un cuarto de segundo y no vuelven
+  hasta que el sol está en la imagen.
+- Con el sol en la imagen todo sigue igual.
+
+**Reinstalar:** el mod con OvGME (cambian `lensdof.dll` y `lensdof.hlsl`).
+
+**Probar:** la misma toma (fila de pilotos con el sol a la espalda y reflejos en los vehículos): ni círculos ni puntas.
+Y una toma con el sol en la imagen, para ver que los destellos siguen ahí.
+
 ## v0.10.17
 
 - **La estrella de difracción sale solo en el sol** (lo pidió el usuario). Cuando el sol no está delante de la cámara, los

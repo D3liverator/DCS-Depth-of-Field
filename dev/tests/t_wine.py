@@ -332,6 +332,11 @@ try:
         if gt is not None and gm is not None:
             pn = np.abs(gt - gm)[60:85, 257:261].mean()
             ok(pn < 1.0, 'sin el sol (luz que no es el sol), sin estrella (%.1f)' % pn)
+        # v0.10.18: ... ni fantasmas ni velo: los destellos solo los da el sol
+        hg, _ = dibujar('fxg_ns', 2, entorno=ns, profile='Prueba', perfil=('Anamorfico', dict(streak=0)), flare=2, **base)
+        if hg is not None:
+            dn = np.abs(hg - f0).mean()
+            ok(dn < 0.5, 'sin el sol, ni fantasmas ni velo (%.2f)' % dn)
 
         def ancho(img):
             row = img[90]
