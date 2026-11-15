@@ -3,6 +3,22 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.15
+
+- **El primer plano muy desenfocado se calcula en uno de cada cuatro puntos.** El registro de la v0.10.14 dice que el
+  descarte de muestras no ahorró nada medible: con Helios y Biotar de cerca el primer plano sigue en 1,2-1,4 ms, y en
+  una toma normal de teleobjetivo en 0,5 de 0,77. Es trabajo de verdad (muestras que cuentan), así que ahora se hace
+  menos: donde el propio punto está desenfocado por delante 12 px o más (de media resolución; 24 px en pantalla), su
+  capa es tan suave que se calcula en un punto de cada cuatro y los demás salen de sus vecinos.
+- La imagen cambia muy poco: en el simulador, con letras muy desenfocadas y un borde nítido en medio, la diferencia
+  máxima es de 8 niveles de 255 en 44 puntos de 286 000. Lo poco desenfocado se calcula igual que antes.
+- Cuánto baja hay que medirlo en DCS; donde toda la imagen está delante del enfoque debería acercarse a la cuarta parte.
+
+**Reinstalar:** el mod con OvGME (cambian `lensdof.dll` y `lensdof.hlsl`).
+
+**Probar:** `debug = 5` en las mismas tomas y mandar el `LensDOF.log`. Con `debug = 0`, mirar lo muy desenfocado que
+pasa por delante (un avión cercano, la espalda del piloto): no debe verse a cuadros ni con dientes en los bordes.
+
 ## v0.10.14
 
 - **Otro recorte del coste del desenfoque, sin cambiar la imagen.** El registro de la v0.10.13 dice que con el perfil
