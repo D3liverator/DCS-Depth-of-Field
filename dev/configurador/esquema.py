@@ -13,7 +13,7 @@ AJUSTES = [
         dict(k='profile', t='profile', label='Perfil de lente', desc='El carácter del desenfoque (pestaña «Perfiles de lente»). Ctrl+Mayús+F9 cambia de perfil en el juego.'),
         dict(k='osd', t='bool', label='Aviso en pantalla', desc='Texto abajo en el centro al cambiar de perfil o de diafragma, y los avisos de Camera6DOF (avión elegido, lente elegida…).'),
         dict(k='transition', t='num', min=0, max=30, step=0.1, label='Transición (s)', desc='Lo que tarda el cambio al «tomar» foco, diafragma o lente desde Camera6DOF / Touch Portal. 0 = al momento.'),
-        dict(k='debug', t='choice', label='Modo de depuración', opts=[(0, '0 · normal'), (1, '1 · mapa de desenfoque'), (2, '2 · solo copia la imagen'), (3, '3 · calcula sin escribir'), (4, '4 · solo detecta')],
+        dict(k='debug', t='choice', label='Modo de depuración', opts=[(0, '0 · normal'), (1, '1 · mapa de desenfoque'), (2, '2 · solo copia la imagen'), (3, '3 · calcula sin escribir'), (4, '4 · solo detecta'), (5, '5 · prueba de coste (cambia cada 10 s; ver el registro)')],
              desc='Ctrl+Mayús+F11 los recorre. El mapa tiñe de rojo lo de delante, de azul lo de detrás y de verde los modelos, con un cuadro en el punto enfocado.'),
     ]),
     ('Lente', 'Cuánto desenfoca', [

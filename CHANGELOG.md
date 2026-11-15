@@ -3,6 +3,21 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.12
+
+- **Prueba de coste** (`debug = 5`), para saber qué parte del desenfoque gasta el tiempo. Los registros del usuario dicen
+  que el paso `desenfoque` cuesta lo mismo con la mitad de muestras (v0.10.10) y con muchas menos en los discos
+  pequeños (v0.10.11): el tiempo no va con el número de muestras y hay que medir, no suponer. Con `debug = 5` el mod
+  cambia cada 10 s lo que calcula (todo, sin el fondo, sin el primer plano, sin ninguno de los dos) y lo apunta en el
+  registro debajo de `GPU por pasos`: `prueba de coste: esos 10 s, …`.
+- Durante la prueba la imagen cambia cada 10 s (desaparece el desenfoque del fondo o el de delante): es lo esperado.
+- Con `debug = 0` nada cambia respecto a la v0.10.11.
+
+**Reinstalar:** el mod con OvGME (cambian `lensdof.dll`, `lensdof.hlsl` y `LensDOF.cfg`).
+
+**Probar:** poner `debug = 5` en `LensDOF.cfg`, dejar quieta una toma muy desenfocada (teleobjetivo a f/1.4) un minuto
+y medio, y otra con poco desenfoque otro tanto; mandar el `LensDOF.log` y volver a `debug = 0`.
+
 ## v0.10.11
 
 - **Menos coste con desenfoques pequeños.** El segundo registro del usuario muestra que el paso `desenfoque` cuesta

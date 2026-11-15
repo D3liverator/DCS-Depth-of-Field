@@ -62,7 +62,7 @@ cbuffer LensParams : register(b0)
 	float  pFocusManual;	// enfoque fijo en metros (0 = automatico)
 	float  pFocusTau;		// suavizado del enfoque (s)
 	float  pDt;				// tiempo desde el fotograma anterior (s)
-	float  pDebug;			// 0 normal, 1 mapa, 2 solo copia, 3 sin escribir, 4 solo deteccion
+	float  pDebug;			// 0 normal, 1 mapa, 2 solo copia, 3 sin escribir, 4 solo deteccion; prueba de coste: 5 sin fondo, 6 sin primer plano, 7 sin ninguno
 	float  pSamples;		// muestras del bokeh
 	float  pFocusMax;		// enfoque maximo (m)
 	float  pFocusSpread;	// separacion de los 5 puntos del centro (fraccion del alto)
@@ -870,7 +870,8 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 		float wsc = (lRimBack > 0.0) ? lRimWidth / wdg : 1.0;
 		float3 accC = F0.rgb * w0;
 		float3 accW = F0.a * w0;
-		[loop] for (int i = 0; i < nf; ++i) {
+		int nfl = (pDebug > 4.5 && (pDebug < 5.5 || pDebug > 6.5)) ? 0 : nf;		// prueba de coste
+		[loop] for (int i = 0; i < nfl; ++i) {
 			float fk = (float)i + 0.5;
 			float r = c0 * sqrt(fk / (float)nf);
 			float a = fk * 2.39996323;
@@ -935,7 +936,8 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 		float wsn = (lRimFront > 0.0) ? lRimWidth / wdn : 1.0;
 		float nA = 0.0, nS = 0.0;
 		float rg = rn + 1.0;				// el borde suave de los discos llega 1 px mas alla de su radio
-		[loop] for (int i = 0; i < nn; ++i) {
+		int nnl = (pDebug > 5.5) ? 0 : nn;						// prueba de coste
+		[loop] for (int i = 0; i < nnl; ++i) {
 			// radio lineal (no uniforme en area): mas muestras cerca del centro, porque en el radio de un mosaico se
 			// mezclan cosas muy desenfocadas con otras que lo estan poco (discos pequenos, que solo llegan de cerca).
 			// Cada muestra representa un area dA (x pi rg^2 / nn) y se toma al nivel de detalle de su separacion

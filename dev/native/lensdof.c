@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.10.11"
+#define LENSDOF_VERSION "0.10.12"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -214,7 +214,7 @@ static void cfgLoad(void) {
 	c.focus_mode = c.focus_mode < 0 ? 0 : c.focus_mode > 2 ? 2 : c.focus_mode;
 	c.focus_area = clampf(c.focus_area, 0.05f, 1.0f);
 	cfgClampFx(&c);
-	c.debug = c.debug < 0 ? 0 : c.debug > 4 ? 4 : c.debug;
+	c.debug = c.debug < 0 ? 0 : c.debug > 5 ? 5 : c.debug;
 	g_cfg = c;
 	slog("ajustes: perfil '%s'", g_profWant);
 	slog("ajustes: enabled=%d f/%.1f sensor=%.0fmm fuerza=%.2f radio=%.2f%% muestras=%d enfoque=%s%.0f modo=%d zona=%.2f suavizado=%.2fs debug=%d transpose=%d",
@@ -727,6 +727,9 @@ static double g_gpuMsSum; static int g_gpuMsN;
 static ID3D11Query *g_qMid[QN][QM];
 static int g_qMask[QN];
 static double g_gpuStep[QM + 1];
+/* prueba de coste (debug = 5, v0.10.12): cada 10 s cambia que parte del desenfoque se calcula y el registro dice cual */
+static int g_bench;
+static const char *g_benchName[4] = { "todo", "sin el fondo", "sin el primer plano", "sin fondo ni primer plano" };
 static const char *g_gpuStepName[QM + 1] = { "preparacion", "capas", "desenfoque", "filtro", "destellos", "composicion" };
 #define QMARK(k) do { if (useQ && g_qMid[qi][k]) { ID3D11DeviceContext_End(c, (ID3D11Asynchronous *)g_qMid[qi][k]); qmask |= 1 << (k); } } while (0)
 
@@ -1252,7 +1255,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	float P[68] = {
 		(float)hd.Width, (float)hd.Height, (float)((hd.Width + 1) / 2), (float)((hd.Height + 1) / 2),
 		fEff(), g_cfg.sensor_mm, g_cfg.strength, g_cfg.max_radius * 0.01f,
-		g_cfg.focus_manual, g_cfg.focus_smooth, dt, (float)g_cfg.debug,
+		g_cfg.focus_manual, g_cfg.focus_smooth, dt, g_cfg.debug == 5 ? (g_bench ? 4.0f + (float)g_bench : 0.0f) : (float)g_cfg.debug,
 		(float)g_cfg.samples, g_cfg.focus_max, g_cfg.focus_spread, (float)g_cfg.focus_mode,
 		g_cfg.focus_area, extFocusNow(), g_cfg.focus_hold, g_cfg.focus_switch };
 	float Q[16];
@@ -1730,7 +1733,9 @@ static void onPresent(IDXGISwapChain *sc) {
 			char t[256]; int n = 0;
 			for (int k = 0; k <= QM; k++) n += snprintf(t + n, sizeof(t) - n, "%s%s %.3f", k ? ", " : "", g_gpuStepName[k], g_gpuStep[k] / g_gpuMsN);
 			slog("  GPU por pasos (ms): %s", t);
+			if (g_cfg.debug == 5) slog("  prueba de coste: esos 10 s, %s", g_benchName[g_bench]);
 		}
+		g_bench = (g_cfg.debug == 5) ? (g_bench + 1) % 4 : 0;
 		if (seen == 0 && g_cfg.enabled)
 			for (int i = 0; i < g_candN; ++i) slog("  sin tone mapping; dibujo de pantalla completa visto: %s", g_cand[i]);
 		g_candN = 0;
@@ -1878,7 +1883,7 @@ static int setKey(const char *k, double v, float secs) {
 	Config *c = &g_cfg;
 	float f = (float)v;
 	if (!strcmp(k, "enabled")) c->enabled = v != 0;
-	else if (!strcmp(k, "debug")) c->debug = v < 0 ? 0 : v > 4 ? 4 : (int)v;
+	else if (!strcmp(k, "debug")) c->debug = v < 0 ? 0 : v > 5 ? 5 : (int)v;
 	else if (!strcmp(k, "transpose")) c->transpose = v != 0;
 	else if (!strcmp(k, "fnumber")) {
 		float t = clampf(f, 0.0f, 64.0f), fo = g_prof[g_curProf].fopen;

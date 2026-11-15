@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.10.11
+# DCS-Depth-of-Field v0.10.12
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -211,7 +211,7 @@ pulsar Ctrl+Mayús+F10.
 | Clave | Paquete | Qué hace |
 |---|---|---|
 | `enabled` | 1 | 1 = efecto encendido |
-| `debug` | 0 | Modo de depuración (0 normal, 1 mapa, 2 solo copia, 3 calcula sin escribir, 4 solo detecta) |
+| `debug` | 0 | Modo de depuración (0 normal, 1 mapa, 2 solo copia, 3 calcula sin escribir, 4 solo detecta, 5 prueba de coste: cada 10 s quita una parte del desenfoque y lo apunta en el registro) |
 | `profile` | Moderno | Perfil de lente (ver arriba) |
 | `fnumber` | 0 | Número f de la lente (0 = plena apertura del perfil) |
 | `sensor_mm` | 36 | Ancho del sensor en mm (36 = formato completo; con el FOV da la distancia focal) |

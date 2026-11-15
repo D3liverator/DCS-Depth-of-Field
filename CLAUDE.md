@@ -100,7 +100,9 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   (x, y, distancia, válido) y [6] tiempos del autofoco estable. Se lee cada 10 aplicaciones (registro y `LensDOF.info()`).
 - Coste en la GPU: marcas de tiempo al empezar y al acabar `runLens` y cinco intermedias (`QMARK`, `g_qMid`, v0.10.9); el
   registro da el total en la línea `estado` y debajo `GPU por pasos (ms)` (preparación, capas, desenfoque, filtro,
-  destellos, composición). En Wine los tiempos no valen (dibuja por software).
+  destellos, composición). En Wine los tiempos no valen (dibuja por software). `debug = 5` (v0.10.12) es la prueba de coste:
+  cada 10 s el desenfoque se calcula entero, sin el fondo, sin el primer plano o sin ninguno (`g_bench` → `pDebug` 5-7) y
+  el registro lo dice.
 - Autofoco estable (v0.7, `CS_Focus`): además del mejor candidato busca el que ya estaba enfocado (a menos del 8 % del
   alto de su punto y con distancia parecida); el nuevo solo gana tras `focus_switch` s seguidos y, si el enfocado se
   pierde, se mantiene su distancia `focus_hold` s (cbuffer `pFocusHold`, `pFocusSwitch`). Prueba en Wine con el avión
