@@ -3,6 +3,20 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.14
+
+- **Otro recorte del coste del desenfoque, sin cambiar la imagen.** El registro de la v0.10.13 dice que con el perfil
+  Moderno el paso `desenfoque` bajó de 1,46 a 0,43 ms en la toma muy desenfocada, pero con Biotar 75 sigue en 1,7: su
+  curvatura de campo pone toda la imagen delante del enfoque, y ahí cada punto recoge 256 muestras que sí cuentan. En
+  una toma normal de teleobjetivo (enfoque a 144 m) el primer plano también se lleva 0,5 de 0,78 ms.
+- Ahora una muestra cuyo disco no llega hasta el punto se descarta antes de leer su color y calcular su forma (en el
+  primer plano y en el fondo). No aportaba nada: la imagen sale idéntica, bit a bit, en la prueba.
+- Donde todo está delante del enfoque con el desenfoque al máximo (Biotar de cerca) no se ahorra nada con esto.
+
+**Reinstalar:** el mod con OvGME (cambian `lensdof.dll` y `lensdof.hlsl`).
+
+**Probar:** `debug = 5` en una toma normal de teleobjetivo y en la de la espalda, y mandar el `LensDOF.log`.
+
 ## v0.10.13
 
 - **El desenfoque del primer plano cuesta mucho menos** (o eso espero: hay que medirlo). La prueba de coste del

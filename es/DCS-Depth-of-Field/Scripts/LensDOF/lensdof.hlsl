@@ -871,6 +871,7 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 	float2 inv = 1.0 / pHalf;
 	float2 uv0 = (float2(id.xy) + 0.5) * inv;
 	int2 lim = int2(pHalf) - 1;
+	float caMax = 1.0 + abs(lCA);			// el canal de color cuyo disco es mayor
 	if (stateAt(0).w < 1.0) { uBokeh[id.xy] = 0; uNear[id.xy] = 0; return; }
 
 	// fondo: radio propio
@@ -897,6 +898,7 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 			float2 fq = mirrorHalf(float2(id.xy) + dir * r);	// en los bordes, espejo
 			float cqs = tHalf.Load(int3(clamp(int2(round(fq)), int2(0, 0), lim), 0)).a * 0.5;
 			float ce = min(max(cqs, 0.0), c0);			// lo de detras no se desenfoca por encima
+			if (ce * caMax + 1.0 <= r) continue;		// su disco no llega hasta aqui: no aporta nada (v0.10.14)
 			float4 F = tFarP.SampleLevel(sLinear, (fq + 0.5) * inv, Lf);
 			float R = ce * shapeR(-dir, sp);			// forma del disco de la luz q vista desde aqui
 			float rimw = discW(saturate(r / max(R, 1.0e-3)) * ringK(-dir, sp), lRimBack * wsc, lCoreBack, wdg);
@@ -969,6 +971,7 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 			float cqs = tHalf.Load(int3(clamp(int2(round(fq)), int2(0, 0), lim), 0)).a * 0.5;
 			if (cqs >= -0.25) continue;				// no es de delante: nada mas que hacer con esta muestra
 			float cq = -cqs;
+			if (cq * caMax + 1.0 <= r) continue;		// su disco no llega hasta aqui: no aporta nada (v0.10.14)
 			float sh = shapeR(-dir, sp);
 			float4 N = tNearP.SampleLevel(sLinear, (fq + 0.5) * inv, log2(max(rg * sqrt(6.2831853 * tr / (float)nn), 1.0)));
 			float R = cq * sh;
@@ -981,15 +984,15 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 			bw.x = 1.0 - smooth01(2.0, 4.0, cq);
 			bw.z = smooth01(9.0, 15.0, cq);
 			bw.y = 1.0 - bw.x - bw.z;
+			// cobertura: cada muestra representa pi*rn^2/n px y la luz de q se reparte en pi*cq^2 px
+			// (lo que apenas esta delante del enfoque entra poco a poco, como en su capa: sin saltos entre mosaicos)
+			float ca1 = cov.g * smooth01(0.25, 1.0, cq) * dA * rg * rg / ((float)nn * max(cq * cq, 0.25));
 			[unroll] for (int b = 0; b < 3; ++b) {
 				nC[b] += N.rgb * g * bw[b];
 				nW[b] += N.a * g * bw[b];
 				nG[b] += N.rgb * g.g * bw[b];
-				nB[b] += cov.g * smooth01(0.25, 1.0, cq) * dA * rg * rg / ((float)nn * max(cq * cq, 0.25)) * bw[b];
+				nB[b] += ca1 * bw[b];
 			}
-			// cobertura: cada muestra representa pi*rn^2/n px y la luz de q se reparte en pi*cq^2 px
-			// (lo que apenas esta delante del enfoque entra poco a poco, como en su capa: sin saltos entre mosaicos)
-			float ca1 = cov.g * smooth01(0.25, 1.0, cq) * dA * rg * rg / ((float)nn * max(cq * cq, 0.25));
 			nA += ca1;
 		}
 		// la cobertura no depende de la forma del disco: algo grande delante tapa del todo aunque el disco este recortado
