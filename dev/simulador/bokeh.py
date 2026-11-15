@@ -114,7 +114,6 @@ def nearArea(rn, spx, spy, L):
     return acc / 12.0
 
 
-NEAR_LOW = 12.0  # como en el hlsl
 TILE = 16        # lado de los mosaicos del primer plano (px de media resolucion)
 
 
@@ -352,18 +351,14 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
         acc = acc * (1 - ak[..., None]) + np.concatenate([ncol * ak[..., None], ak[..., None]], axis=2)
     near = np.concatenate([acc[..., :3] / np.maximum(acc[..., 3:4], 1e-6) * na[..., None], na[..., None]], axis=2)   # premultiplicado
     # CS_Filter: 3x3 de tienda, las dos capas premultiplicadas
-    # (el primer plano muy desenfocado solo se calcula en 1 de cada 4 puntos, NEAR_LOW; los demas salen de sus vecinos)
-    marca = (rn >= NEAR_LOW) & (s <= -NEAR_LOW) & (((hx | hy) & 1) != 0)
-    accF, accN, wN = np.zeros_like(far), np.zeros_like(near), np.zeros((hh, hw))
+    accF, accN = np.zeros_like(far), np.zeros_like(near)
     for oy in (-1, 0, 1):
         for ox in (-1, 0, 1):
             qy, qx = np.clip(hy + oy, 0, hh - 1), np.clip(hx + ox, 0, hw - 1)
             wt = (2 if ox == 0 else 1) * (2 if oy == 0 else 1) / 16.0
             accF += far[qy, qx] * wt
-            ok = ~marca[qy, qx]
-            accN += near[qy, qx] * (wt * ok)[..., None]
-            wN += wt * ok
-    far, near = accF, accN / np.maximum(wN, 1e-6)[..., None]
+            accN += near[qy, qx] * wt
+    far, near = accF, accN
     # PS_Composite
     uu, vv = (xs + 0.5) / W, (ys + 0.5) / H
     x, y = uu * hw - 0.5, vv * hh - 0.5

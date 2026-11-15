@@ -3,6 +3,20 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.16
+
+- **Vuelta atrás de la v0.10.15.** Calcular el primer plano muy desenfocado en uno de cada cuatro puntos no bajó el
+  coste en las tomas del usuario (paso `desenfoque`: 1,40 ms frente a 1,11-1,44 con Helios de cerca; 0,77 frente a 0,77
+  en un teleobjetivo normal; solo Biotar de cerca bajó de 1,58 a 1,45) y los bordes se veían peor en todas sus pruebas.
+- La imagen vuelve a ser la de la v0.10.14. Se conserva lo demás: la mejora de la v0.10.13 (con Moderno, de 1,46 a
+  0,43 ms en la toma de cerca), la medición por pasos del registro y la prueba de coste (`debug = 5`).
+- El rendimiento se deja aquí de momento. Lo que queda por bajar es el primer plano (1,2-1,4 ms con Helios y Biotar de
+  cerca, 0,5 ms en un teleobjetivo normal); antes de tocarlo otra vez hay que medirlo por partes.
+
+**Reinstalar:** el mod con OvGME (cambian `lensdof.dll` y `lensdof.hlsl`).
+
+**Probar:** que los bordes de lo desenfocado por delante se vean como en la v0.10.14.
+
 ## v0.10.15
 
 - **El primer plano muy desenfocado se calcula en uno de cada cuatro puntos.** El registro de la v0.10.14 dice que el

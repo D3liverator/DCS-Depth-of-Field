@@ -530,8 +530,6 @@ float lodFor(float rad, int n)
 	return log2(max(rad * 1.7724539 / sqrt((float)n), 1.0));
 }
 
-#define NEAR_LOW 12.0		// CoC (px de media resolucion) desde el que el primer plano se calcula en 1 de cada 4 puntos
-
 float2 mirrorHalf(float2 q)
 {
 	float2 m = pHalf - 1.0;
@@ -947,13 +945,6 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 
 	// primer plano: radio de lo de delante que llega a este mosaico
 	float4 nr = 0;
-	// Donde el propio punto esta muy desenfocado por delante, su capa es tan suave que basta calcularla en uno de cada
-	// cuatro puntos; los demas se marcan (alfa -1) y CS_Filter los saca de sus vecinos (v0.10.15: en el registro del
-	// usuario el primer plano era 1,3 de 1,5 ms con toda la imagen delante del enfoque, y la mitad en un tele normal)
-	if (rn >= NEAR_LOW && s <= -NEAR_LOW && ((id.x | id.y) & 1) != 0) {
-		uNear[id.xy] = float4(0.0, 0.0, 0.0, -1.0);
-		return;
-	}
 	if (rn >= 0.5) {
 		int nn = samplesFor(rn);
 		// tres franjas de desenfoque (poco, medio, mucho = cada vez mas cerca de la camara): lo mas desenfocado tapa a lo
@@ -1029,18 +1020,16 @@ void CS_Filter(uint3 id : SV_DispatchThreadID)
 	if (any(id.xy >= (uint2)pHalf)) return;
 	int2 lim = int2(pHalf) - 1;
 	float4 accF = 0, accN = 0;
-	float wN = 0.0;
 	[unroll] for (int y = -1; y <= 1; ++y) {
 		[unroll] for (int x = -1; x <= 1; ++x) {
 			int2 q = clamp(int2(id.xy) + int2(x, y), int2(0, 0), lim);
 			float w = ((x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0)) / 16.0;
 			accF += tBokeh.Load(int3(q, 0)) * w;
-			float4 N = tNear.Load(int3(q, 0));
-			if (N.a > -0.5) { accN += N * w; wN += w; }		// los marcados (sin calcular) no cuentan: salen de los demas
+			accN += tNear.Load(int3(q, 0)) * w;
 		}
 	}
 	uBokeh[id.xy] = accF;
-	uNear[id.xy] = accN / max(wN, 1.0e-6);
+	uNear[id.xy] = accN;
 }
 
 // ----- Destellos: luces fuertes, raya horizontal y fantasmas ---------------------------------------------------
