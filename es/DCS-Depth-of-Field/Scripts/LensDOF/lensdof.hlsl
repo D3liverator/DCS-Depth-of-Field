@@ -492,7 +492,9 @@ int samplesFor(float rad)
 {
 	int n0 = clamp((int)pSamples, 8, 256);
 	// (v0.10.6: crecia demasiado despacio; con desenfoques grandes, a f/1.4, quedaban pocas muestras y se veia a bloques)
-	return clamp((int)((float)n0 * max(1.0, rad / 10.0)), n0, min(256, 4 * n0));
+	// un disco pequeno no necesita mas muestras que puntos tiene (v0.10.11: antes, `samples` como poco aunque midiera 1 px)
+	int nmin = min(n0, 8 + (int)(6.2831853 * (rad + 1.0) * (rad + 1.0)));
+	return clamp((int)((float)n0 * max(1.0, rad / 10.0)), nmin, min(256, 4 * n0));
 }
 
 // muestras del fondo: crecen mas despacio (v0.10.10). El fondo suele llenar la imagen y era casi todo el coste (registro
@@ -500,7 +502,8 @@ int samplesFor(float rad)
 int samplesFar(float rad)
 {
 	int n0 = clamp((int)pSamples, 8, 256);
-	return clamp((int)((float)n0 * max(1.0, rad / 24.0)), n0, min(256, 3 * n0));
+	int nmin = min(n0, 8 + (int)(4.7123890 * rad * rad));
+	return clamp((int)((float)n0 * max(1.0, rad / 24.0)), nmin, min(256, 3 * n0));
 }
 
 // nivel de detalle: el de la separacion entre muestras (cada muestra resume la zona que le toca)

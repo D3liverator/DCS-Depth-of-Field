@@ -175,12 +175,14 @@ def lod(lv, u, v, L):
 
 def muestras(rad, n0):
     """muestras de la recogida segun el radio (px de media resolucion): copia de samplesFor() del hlsl"""
-    return np.clip((n0 * np.maximum(1.0, rad / 10.0)).astype(int), n0, min(256, 4 * n0))
+    nmin = np.minimum(n0, 8 + (6.2831853 * (rad + 1.0) * (rad + 1.0)).astype(int))
+    return np.clip((n0 * np.maximum(1.0, rad / 10.0)).astype(int), nmin, min(256, 4 * n0))
 
 
 def muestras_fondo(rad, n0):
     """muestras del fondo: copia de samplesFar() del hlsl"""
-    return np.clip((n0 * np.maximum(1.0, rad / 24.0)).astype(int), n0, min(256, 3 * n0))
+    nmin = np.minimum(n0, 8 + (4.7123890 * rad * rad).astype(int))
+    return np.clip((n0 * np.maximum(1.0, rad / 24.0)).astype(int), nmin, min(256, 3 * n0))
 
 
 def nivel(rad, n):

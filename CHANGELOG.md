@@ -3,6 +3,21 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.11
+
+- **Menos coste con desenfoques pequeños.** El segundo registro del usuario muestra que el paso `desenfoque` cuesta
+  0,3-0,4 ms aunque casi no haya nada que desenfocar (f/32, radio de 2,8 px): cada punto algo desenfocado usaba
+  `samples` muestras como poco, aunque su disco midiera 1 px. Ahora un disco pequeño usa las que le hacen falta (unas
+  13 con 1 px de radio, 27 con 2) y a partir de unos 3,5 px, las de siempre.
+- La v0.10.10 **no bajó** el tiempo medido en las tomas muy desenfocadas (1,2-1,4 ms antes y después, con la mitad de
+  muestras en el fondo). No sé aún por qué; una posibilidad es que con los fps limitados a 70 la GPU baje su
+  frecuencia y los ms no sean proporcionales al trabajo.
+
+**Reinstalar:** el mod con OvGME (cambian `lensdof.dll` y `lensdof.hlsl`).
+
+**Probar:** el `LensDOF.log` de las mismas tomas, si puede ser **sin límite de fps** (o con el límite muy alto), y que
+lo poco desenfocado (justo delante y detrás del enfoque) se vea igual de liso.
+
 ## v0.10.10
 
 - **Menos coste en el desenfoque del fondo.** El registro del usuario (v0.10.9) dice dónde se va el tiempo: de 0,9 a

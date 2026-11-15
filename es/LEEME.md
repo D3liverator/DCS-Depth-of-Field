@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.10.10
+# DCS-Depth-of-Field v0.10.11
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
