@@ -479,7 +479,8 @@ float highW(float3 c)
 int samplesFor(float rad)
 {
 	int n0 = clamp((int)pSamples, 8, 256);
-	return clamp((int)((float)n0 * max(1.0, rad / 24.0)), n0, min(256, 3 * n0));
+	// (v0.10.6: crecia demasiado despacio; con desenfoques grandes, a f/1.4, quedaban pocas muestras y se veia a bloques)
+	return clamp((int)((float)n0 * max(1.0, rad / 10.0)), n0, min(256, 4 * n0));
 }
 
 // nivel de detalle: el de la separacion entre muestras (cada muestra resume la zona que le toca)
@@ -933,15 +934,21 @@ void CS_Bokeh(uint3 id : SV_DispatchThreadID)
 			// aberracion cromatica: delante, el borde rojo y azul son mayores
 			float3 cov = saturate(R * caScale(false) - r + 1.0);
 			float3 g = cov * (rimw * dA / max(cq * cq, 0.25));
-			int b = (cq < 3.0) ? 0 : ((cq < 12.0) ? 1 : 2);
-			nC[b] += N.rgb * g;
-			nW[b] += N.a * g;
-			nG[b] += N.rgb * g.g;
+			// de una franja a otra se pasa poco a poco (sin escalones donde el desenfoque cruza 3 o 12 px)
+			float3 bw;
+			bw.x = 1.0 - smooth01(2.0, 4.0, cq);
+			bw.z = smooth01(9.0, 15.0, cq);
+			bw.y = 1.0 - bw.x - bw.z;
+			[unroll] for (int b = 0; b < 3; ++b) {
+				nC[b] += N.rgb * g * bw[b];
+				nW[b] += N.a * g * bw[b];
+				nG[b] += N.rgb * g.g * bw[b];
+				nB[b] += cov.g * smooth01(0.25, 1.0, cq) * dA * rg * rg / ((float)nn * max(cq * cq, 0.25)) * bw[b];
+			}
 			// cobertura: cada muestra representa pi*rn^2/n px y la luz de q se reparte en pi*cq^2 px
 			// (lo que apenas esta delante del enfoque entra poco a poco, como en su capa: sin saltos entre mosaicos)
 			float ca1 = cov.g * smooth01(0.25, 1.0, cq) * dA * rg * rg / ((float)nn * max(cq * cq, 0.25));
 			nA += ca1;
-			nB[b] += ca1;
 		}
 		// la cobertura no depende de la forma del disco: algo grande delante tapa del todo aunque el disco este recortado
 		float sn = max(nS / (float)nn, 0.05);

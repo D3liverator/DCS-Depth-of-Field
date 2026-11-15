@@ -166,7 +166,7 @@ def lod(lv, u, v, L):
 
 def muestras(rad, n0):
     """muestras de la recogida segun el radio (px de media resolucion): copia de samplesFor() del hlsl"""
-    return np.clip((n0 * np.maximum(1.0, rad / 24.0)).astype(int), n0, min(256, 3 * n0))
+    return np.clip((n0 * np.maximum(1.0, rad / 10.0)).astype(int), n0, min(256, 4 * n0))
 
 
 def nivel(rad, n):
@@ -290,7 +290,8 @@ def render(color, dist, L, S, k, maxR, samples=64, seed=1, lights=1.0):
             g = cov * (rimw * dA / np.maximum(cq * cq, 0.25))[..., None]
             ca1 = cov[..., 1] * _sm(0.25, 1.0, cq) * dA * rg * rg / (nn * np.maximum(cq * cq, 0.25))
             nA += ca1
-            for b, mb in enumerate((cq < 3.0, (cq >= 3.0) & (cq < 12.0), cq >= 12.0)):
+            b0, b2 = 1.0 - _sm(2.0, 4.0, cq), _sm(9.0, 15.0, cq)   # franjas con paso suave de una a otra (v0.10.6)
+            for b, mb in enumerate((b0, 1.0 - b0 - b2, b2)):
                 nC[b] += N[..., :3] * g * mb[..., None]
                 nW[b] += N[..., 3:4] * g * mb[..., None]
                 nG[b] += N[..., :3] * g[..., 1:2] * mb[..., None]

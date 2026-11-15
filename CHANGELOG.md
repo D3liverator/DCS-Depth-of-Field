@@ -3,6 +3,22 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.6
+
+- **Desenfoques grandes menos «a bloques»** (vídeo del usuario: la espalda de un piloto muy cerca, a f/1.4 y f/1.5; las
+  letras desenfocadas salían con bordes a bultos). Con radios grandes el número de muestras crecía muy despacio y
+  quedaban pocas para tanto disco. Ahora crece antes con el radio (hasta 4 × `samples`, con el tope de 256 de siempre):
+  con `samples = 64`, un desenfoque del 5 % del ancho pasa de unas 70 muestras a unas 170.
+- El primer plano pasa poco a poco de una franja de desenfoque a otra (antes, con un corte en 3 y en 12 px).
+- **Coste:** solo donde el desenfoque es grande (aperturas por debajo de f/2 o muy cerca del sujeto) la GPU trabaja
+  más, hasta unas 2,5 veces en esas zonas. No lo he medido en DCS.
+
+**Reinstalar:** el mod con OvGME (cambian `lensdof.dll` y `lensdof.hlsl`).
+
+**Probar:** la misma toma (espalda del piloto, Helios 44-2 a f/1.4, Biotar 75, Trioplan 100): las letras desenfocadas
+deben verse más lisas. Mirar también los fps en esa toma; si bajan demasiado, decirlo. Si aún se ve a bloques, probar
+`samples = 128` en `LensDOF.cfg`.
+
 ## v0.10.5
 
 - **Arreglo: la estrella y el velo del destello iban de un lado a otro cuando el sol no está en la imagen** (vídeo

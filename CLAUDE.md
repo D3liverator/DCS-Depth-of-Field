@@ -66,9 +66,9 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   dentro, en vetas): v0.9.1 y v0.10.2). Las muestras del primer plano van con
   radio lineal (más cerca del centro, peso `dA`, nivel de detalle por muestra) porque en un mosaico se mezclan
   desenfoques muy distintos, y su cobertura se divide por el área del disco con su forma (`nS`). Su color se acumula en tres franjas de CoC (menos
-  de 3, de 3 a 12 y más de 12 px de media resolución) que se componen de menos a más desenfocada (v0.9.2); lo muy
+  de 3, de 3 a 12 y más de 12 px de media resolución) que se componen de menos a más desenfocada (v0.9.2; reparto suave entre franjas, `bw`, v0.10.6); lo muy
   desenfocado usa `tBackP2` (t15, cuarta pirámide: todo lo que no está muy delante). Las muestras se toman al nivel de detalle
-  de su separación (`lodFor`) y su número crece con el radio (`samplesFor`, hasta 3 × `samples`): sin ruido, sin rayas.
+  de su separación (`lodFor`) y su número crece con el radio (`samplesFor`: × radio / 10, hasta 4 × `samples` y 256; v0.10.6, antes radio / 24 y se veía a bloques a f/1.4): sin ruido, sin rayas.
   Composición: fondo (`g_bokeh2`, t4) y primer plano (`g_near2`, t6) premultiplicados, ampliados con bilineal. Delante del
   enfoque, donde `g_bokeh2` no tiene datos de lo de detrás, debajo va el propio primer plano desenfocado, nunca la
   imagen nítida (se veía la silueta dura mientras el historial se olvidaba: v0.10.3, visto en un vídeo del usuario).
