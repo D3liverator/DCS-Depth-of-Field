@@ -3,6 +3,19 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.9
+
+- **Medición del coste por pasos**, para optimizar donde de verdad se gasta (el usuario mide 1,5 ms por fotograma).
+  Debajo de la línea `estado` del registro (`Logs\LensDOF.log`, cada 10 s) sale otra:
+  `GPU por pasos (ms): preparacion …, capas …, desenfoque …, filtro …, destellos …, composicion …`.
+  Medirlo no cuesta nada apreciable (son seis marcas de tiempo por fotograma).
+- La imagen no cambia.
+
+**Reinstalar:** el mod con OvGME (cambia `lensdof.dll`).
+
+**Probar:** grabar un minuto con una toma normal y otra con mucho desenfoque (f/1.4 de cerca) y mandar el
+`LensDOF.log`.
+
 ## v0.10.8
 
 - **Kase Reflex 200: medias lunas hacia los bordes** (lo pidió el usuario, como en sus fotos de referencia). En los

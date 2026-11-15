@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.10.8"
+#define LENSDOF_VERSION "0.10.9"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -722,6 +722,13 @@ static int g_shBroken;			/* error de compilacion: no se reintenta hasta recargar
 static ID3D11Query *g_qDis[QN], *g_qBeg[QN], *g_qEnd[QN];
 static int g_qUsed[QN], g_qNext;
 static double g_gpuMsSum; static int g_gpuMsN;
+/* medicion por pasos (v0.10.9): marcas intermedias; un paso que no se ejecuta deja su marca sin poner */
+#define QM 5
+static ID3D11Query *g_qMid[QN][QM];
+static int g_qMask[QN];
+static double g_gpuStep[QM + 1];
+static const char *g_gpuStepName[QM + 1] = { "preparacion", "capas", "desenfoque", "filtro", "destellos", "composicion" };
+#define QMARK(k) do { if (useQ && g_qMid[qi][k]) { ID3D11DeviceContext_End(c, (ID3D11Asynchronous *)g_qMid[qi][k]); qmask |= 1 << (k); } } while (0)
 
 /* contadores */
 static volatile LONG g_frames, g_toneSeen, g_runs, g_skipNoDepth, g_skipNoView, g_skipErr;
@@ -985,6 +992,7 @@ static int buildFixed(void) {
 		q.Query = D3D11_QUERY_TIMESTAMP;
 		ID3D11Device_CreateQuery(g_dev, &q, &g_qBeg[i]);
 		ID3D11Device_CreateQuery(g_dev, &q, &g_qEnd[i]);
+		for (int k = 0; k < QM; k++) ID3D11Device_CreateQuery(g_dev, &q, &g_qMid[i][k]);
 	}
 	memset(&bd, 0, sizeof(bd));
 	bd.ByteWidth = 128; bd.Usage = D3D11_USAGE_STAGING; bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -1277,6 +1285,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 
 	/* medicion del coste en la GPU */
 	int qi = g_qNext; int useQ = g_qDis[qi] && g_qBeg[qi] && g_qEnd[qi] && !g_qUsed[qi];
+	int qmask = 0;
 	if (useQ) { ID3D11DeviceContext_Begin(c, (ID3D11Asynchronous *)g_qDis[qi]); ID3D11DeviceContext_End(c, (ID3D11Asynchronous *)g_qBeg[qi]); }
 
 	/* se guarda el estado de DCS; se devuelve intacto al final */
@@ -1379,6 +1388,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_PSSetShaderResources(c, 0, SB_SRV, nullS);
 		ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
 	}
+	QMARK(0);
 	/* 2b. capas premultiplicadas (nivel 0 de las piramides) y sus niveles de detalle */
 	{
 		ID3D11ShaderResourceView *s[4] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv };
@@ -1408,6 +1418,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
 		ID3D11DeviceContext_CSSetShaderResources(c, 11, 1, nullS);
 	}
+	QMARK(1);
 	/* 3. desenfoque en dos capas (fondo en g_bokeh, primer plano en g_near) */
 	{
 		ID3D11ShaderResourceView *s[12] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, NULL, NULL, NULL, NULL,
@@ -1422,6 +1433,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_CSSetUnorderedAccessViews(c, 0, SB_UAV, nullU, NULL);
 		ID3D11DeviceContext_CSSetShaderResources(c, 0, SB_SRV, nullS);
 	}
+	QMARK(2);
 	/* 3b. filtro de las dos capas (g_bokeh -> g_bokeh2, g_near -> g_near2) */
 	{
 		ID3D11ShaderResourceView *s[7] = { g_colorSrv, g_depthSrv, g_halfSrv, g_stateSrv, g_bokehSrv, NULL, g_nearSrv };
@@ -1434,6 +1446,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_CSSetShaderResources(c, 0, SB_SRV, nullS);
 		ID3D11DeviceContext_CSSetShader(c, NULL, NULL, 0);
 	}
+	QMARK(3);
 	/* 3c. destellos (ver los pasos abajo) */
 	int flareOn = P[36] > 1.0e-4f || F[2] > 1.0e-4f || F[3] > 1.0e-4f;	/* fantasmas, velo o estrella: hace falta la luz dominante */
 	if (P[34] > 1.0e-4f || flareOn) {
@@ -1477,6 +1490,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_CSSetShaderResources(c, 0, SB_SRV, nullS);
 		ID3D11DeviceContext_CSSetShader(c, NULL, NULL, 0);
 	}
+	QMARK(4);
 	/* 4. composicion sobre la imagen HDR de DCS (la depuracion 3 la salta) */
 	if (g_cfg.debug != 3) {
 		ID3D11DeviceContext_OMSetRenderTargets(c, 1, &g_hdrRtv, NULL);
@@ -1509,7 +1523,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	if (useQ) {
 		ID3D11DeviceContext_End(c, (ID3D11Asynchronous *)g_qEnd[qi]);
 		ID3D11DeviceContext_End(c, (ID3D11Asynchronous *)g_qDis[qi]);
-		g_qUsed[qi] = 1; g_qNext = (qi + 1) % QN;
+		g_qMask[qi] = qmask; g_qUsed[qi] = 1; g_qNext = (qi + 1) % QN;
 	}
 	InterlockedIncrement(&g_runs);
 	g_lastRunTick = GetTickCount64();
@@ -1525,8 +1539,20 @@ static void pollQueries(void) {
 		if (ID3D11DeviceContext_GetData(g_imm, (ID3D11Asynchronous *)g_qDis[i], &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
 		if (ID3D11DeviceContext_GetData(g_imm, (ID3D11Asynchronous *)g_qBeg[i], &a, sizeof(a), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
 		if (ID3D11DeviceContext_GetData(g_imm, (ID3D11Asynchronous *)g_qEnd[i], &b, sizeof(b), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
+		UINT64 m[QM]; int listo = 1;
+		for (int k = 0; k < QM; k++)
+			if ((g_qMask[i] >> k) & 1)
+				if (ID3D11DeviceContext_GetData(g_imm, (ID3D11Asynchronous *)g_qMid[i][k], &m[k], sizeof(UINT64), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) listo = 0;
+		if (!listo) continue;
 		g_qUsed[i] = 0;
-		if (!dj.Disjoint && dj.Frequency && b > a) { g_gpuMsSum += (double)(b - a) * 1000.0 / (double)dj.Frequency; g_gpuMsN++; }
+		if (!dj.Disjoint && dj.Frequency && b > a) {
+			double f = 1000.0 / (double)dj.Frequency;
+			g_gpuMsSum += (double)(b - a) * f; g_gpuMsN++;
+			UINT64 prev = a;		/* el tiempo hasta cada marca es del paso anterior a ella; sin marca, se suma al siguiente */
+			for (int k = 0; k < QM; k++)
+				if (((g_qMask[i] >> k) & 1) && m[k] >= prev) { g_gpuStep[k] += (double)(m[k] - prev) * f; prev = m[k]; }
+			if (b >= prev) g_gpuStep[QM] += (double)(b - prev) * f;
+		}
 	}
 }
 
@@ -1700,6 +1726,11 @@ static void onPresent(IDXGISwapChain *sc) {
 		     s, f / s, (long)seen, (long)InterlockedExchange(&g_runs, 0),
 		     (long)InterlockedExchange(&g_skipNoDepth, 0), (long)InterlockedExchange(&g_skipNoView, 0), (long)InterlockedExchange(&g_skipErr, 0),
 		     g_gpuMsN ? g_gpuMsSum / g_gpuMsN : 0.0, g_gpuMsN, g_cfg.enabled ? "encendido" : "apagado");
+		if (g_gpuMsN) {
+			char t[256]; int n = 0;
+			for (int k = 0; k <= QM; k++) n += snprintf(t + n, sizeof(t) - n, "%s%s %.3f", k ? ", " : "", g_gpuStepName[k], g_gpuStep[k] / g_gpuMsN);
+			slog("  GPU por pasos (ms): %s", t);
+		}
 		if (seen == 0 && g_cfg.enabled)
 			for (int i = 0; i < g_candN; ++i) slog("  sin tone mapping; dibujo de pantalla completa visto: %s", g_cand[i]);
 		g_candN = 0;
@@ -1715,7 +1746,7 @@ static void onPresent(IDXGISwapChain *sc) {
 			else if (g_cfg.history)
 				slog("  historial: nada delante del enfoque; la imagen se movio %.1f px desde el fotograma anterior", g_lastState[28]);
 		}
-		g_gpuMsSum = 0; g_gpuMsN = 0;
+		g_gpuMsSum = 0; g_gpuMsN = 0; memset(g_gpuStep, 0, sizeof(g_gpuStep));
 		g_lastStat = now; g_lastFrames = nf;
 	}
 }
