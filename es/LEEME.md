@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.10.6
+# DCS-Depth-of-Field v0.10.7
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -109,10 +109,10 @@ FOV, el número f y las distancias. Vienen estos (en `Scripts\LensDOF\LensDOF_pe
 | Biotar 75 | f/1.5 | Carl Zeiss Jena 75 mm: más remolino que el Helios, discos con contorno, halo en las luces y viñeteo fuerte |
 | Trioplan 100 | f/2.8 | Triplete sin tratar: «pompas de jabón», discos con un aro fino y cálido en el borde |
 | Anamorfico | f/2 | Discos ovalados en vertical, raya horizontal cálida, fantasma «cometa» y mucho velo |
-| Pentacon 135 | f/2.8 | Tele de 15 láminas («bokeh monster»): discos redondos a cualquier diafragma, con el borde marcado |
-| Supertele 600 | f/4 | Teleobjetivo actual: bokeh cremoso sin contorno, ojo de gato en los bordes, casi sin destellos |
-| Catadioptrico 500 | f/5.6 fijo | Teleobjetivo de espejos: discos en **rosquilla**, sin color en los bordes, poco contraste. El diafragma no se puede cerrar |
-| Dream Lens 50 | f/0.95 | Canon 50 mm f/0.95: desenfoque enorme, halo sobre lo enfocado, ojo de gato y viñeteo fuertes, velo cálido |
+| Pentacon 135 | f/2.8 | Tele de 15 láminas («bokeh monster»): discos redondos a cualquier diafragma y hasta los bordes, con un aro fino; a contraluz, mucho velo y un círculo grande |
+| Supertele 600 | f/4 | Teleobjetivo actual (Sony FE 600 mm F4 GM, 11 láminas): fondo cremoso, discos limpios, casi sin destellos; estrella de 22 puntas al cerrar |
+| Kase Reflex 200 | f/5.6 fijo | Teleobjetivo de espejos de 200 mm: discos en **rosquilla** de aro fino, en media luna hacia los bordes, sin color en los bordes, poco contraste. El diafragma no se puede cerrar |
+| Dream Lens 50 | f/0.95 | Canon 50 mm f/0.95: desenfoque enorme, halo lechoso sobre lo claro, discos con aro, ojo de gato muy fuerte y viñeteo, velo cálido |
 
 Se elige con `profile` en `LensDOF.cfg` o con Ctrl+Mayús+F9 durante el juego. El número f nunca baja de la apertura
 máxima del perfil (`fnumber = 0` = plena apertura). Al cerrar el diafragma el carácter se suaviza como en la lente de

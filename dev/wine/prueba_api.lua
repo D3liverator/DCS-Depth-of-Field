@@ -69,7 +69,7 @@ end
 ok(#bad == 0, 'set de todos los ajustes numericos y su valor en info() ' .. table.concat(bad, ' '))
 ok(LensDOF.set('strength', 1, 0.5) == true and LensDOF.info().transitioning == true, 'strength con transicion')
 LensDOF.set('fnumber', 0)
-ok(LensDOF.profile('Catadioptrico 500') == 'Catadioptrico 500' and math.abs(LensDOF.aperture(0) - 5.6) < 1e-3, 'Catadioptrico 500 a f/5.6')
+ok(LensDOF.profile('Kase Reflex 200') == 'Kase Reflex 200' and math.abs(LensDOF.aperture(0) - 5.6) < 1e-3, 'Kase Reflex 200 a f/5.6')
 ok(math.abs(LensDOF.aperture(1) - 5.6) < 1e-3 and math.abs(LensDOF.aperture(-1) - 5.6) < 1e-3, 'diafragma fijo: no se cierra ni se abre')
 LensDOF.set('fnumber', 11)
 ok(math.abs(LensDOF.aperture(0) - 5.6) < 1e-3, 'diafragma fijo: fnumber = 11 no lo cambia')

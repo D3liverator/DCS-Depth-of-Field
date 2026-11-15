@@ -249,8 +249,8 @@ try:
            'sin LUT: el efecto se aplica igual que con ella (diferencia %.2f; con la imagen sin efecto %.2f)' % (np.abs(sl - cl).mean(), np.abs(sl - imgs[0]).mean()))
 
     # catadioptrico (v0.9): las luces desenfocadas son rosquillas (zonas oscuras rodeadas de luz); sin espejo, discos llenos
-    c1, _ = dibujar('cata1', 2, entorno=en, profile='Catadioptrico 500', **lu)
-    c0, _ = dibujar('cata0', 2, entorno=en, profile='Prueba', perfil=('Catadioptrico 500', dict(obstruction=0)), **lu)
+    c1, _ = dibujar('cata1', 2, entorno=en, profile='Kase Reflex 200', **lu)
+    c0, _ = dibujar('cata0', 2, entorno=en, profile='Prueba', perfil=('Kase Reflex 200', dict(obstruction=0)), **lu)
     if c1 is not None and c0 is not None:
         try:
             from scipy import ndimage

@@ -3,6 +3,28 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.10.7
+
+Cuatro perfiles reajustados con las fotos de referencia del usuario (solo cambian valores de `LensDOF_perfiles.cfg`):
+
+- **Pentacon 135:** discos redondos hasta los bordes (menos ojo de gato), aro más fino y suave, fondo más cremoso. A
+  contraluz, más velo, halo magenta junto a la luz y un círculo grande al otro lado del centro.
+- **Supertele 600** (Sony FE 600 mm F4 GM): 11 láminas (estrella de 22 puntas al cerrar), discos limpios con el borde
+  apenas marcado, menos ojo de gato y menos destellos.
+- **Kase Reflex 200** (antes «Catadioptrico 500»; **cambia de nombre**): 200 mm, rosquillas de aro más fino y centro
+  más vacío, que hacia los bordes se recortan; algo más de velo.
+- **Dream Lens 50:** más halo sobre lo claro, discos con aro y centro apagado, ojo de gato más fuerte, algo más de
+  remolino, curvatura de campo y viñeteo.
+
+Comprobado solo en el simulador (forma de los discos); los destellos del Pentacon están puestos a ojo desde las
+fotos y no los he visto en DCS.
+
+**Reinstalar:** el mod con OvGME. Si tenías `profile = Catadioptrico 500` en tu `LensDOF.cfg` o en un botón de Touch
+Portal, cámbialo por `Kase Reflex 200`. Si has editado tu `LensDOF_perfiles.cfg`, OvGME lo sustituye por el nuevo.
+
+**Probar:** los cuatro perfiles con luces desenfocadas (reflejos, faros) en el centro y en los bordes, y el Pentacon
+con el sol dentro de la imagen.
+
 ## v0.10.6
 
 - **Desenfoques grandes menos «a bloques»** (vídeo del usuario: la espalda de un piloto muy cerca, a f/1.4 y f/1.5; las

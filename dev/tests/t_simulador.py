@@ -109,10 +109,10 @@ ok(B.caScale(T, True)[0] > 1 > B.caScale(T, True)[2] and B.caScale(B.params(P['H
    'color del borde: calido en el Trioplan (ca < 0), verde en el Helios (ca > 0)')
 
 # catadioptrico: discos en rosquilla (centro oscuro) y diafragma fijo
-m = disco('Catadioptrico 500', strength=12.0, half=26)
+m = disco('Kase Reflex 200', strength=12.0, half=26)
 cy, cx = [int(round(v.mean())) for v in np.nonzero(m)]
-ok(not m[cy - 2:cy + 3, cx - 2:cx + 3].any() and m.sum() > 100, 'Catadioptrico 500: disco en rosquilla (centro oscuro, %d px)' % m.sum())
-ok(B.params(P['Catadioptrico 500'], 11)['f'] == P['Catadioptrico 500']['fopen'], 'Catadioptrico 500: diafragma fijo')
+ok(not m[cy - 2:cy + 3, cx - 2:cx + 3].any() and m.sum() > 100, 'Kase Reflex 200: disco en rosquilla (centro oscuro, %d px)' % m.sum())
+ok(B.params(P['Kase Reflex 200'], 11)['f'] == P['Kase Reflex 200']['fopen'], 'Kase Reflex 200: diafragma fijo')
 ok(B.params(P['Dream Lens 50'], 0)['f'] == 0.95 and B.params(P['Supertele 600'], 0)['f'] == 4.0, 'aperturas del Dream Lens y del Supertele')
 
 # al cerrar el diafragma el caracter se suaviza
