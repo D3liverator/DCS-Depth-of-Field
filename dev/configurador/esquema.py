@@ -117,6 +117,8 @@ CONTROLES = [
         ('Ctrl+Mayús+F9', 'Siguiente perfil de lente'),
         ('Ctrl+Mayús+F7', 'Abre el diafragma un paso (f menor: menos zona enfocada); nunca por debajo de la apertura máxima del perfil'),
         ('Ctrl+Mayús+F8', 'Cierra el diafragma un paso (f mayor: más zona enfocada)'),
+        ('Ctrl+Mayús+F6', 'Enfoca el punto que hay en el centro de la imagen y lo sigue (lo sigue Camera6DOF v0.35.0 o posterior: si el punto está en un avión, va con él; si no, queda fijo en el mundo)'),
+        ('Ctrl+Mayús+F5', 'Suelta el punto: vuelve el enfoque automático'),
         ('Ctrl+Mayús+F10', 'Relee LensDOF.cfg, LensDOF_perfiles.cfg y los shaders sin reiniciar DCS'),
         ('Ctrl+Mayús+F11', 'Siguiente modo de depuración: 0 normal, 1 mapa de desenfoque, 2 solo copia, 3 calcula sin escribir, 4 solo detecta'),
     ]),

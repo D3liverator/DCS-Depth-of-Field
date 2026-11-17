@@ -3,6 +3,26 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.11.0
+
+- **Enfocar un punto elegido y seguirlo** (lo pidió el usuario; hace falta **Camera6DOF v0.35.0 o posterior**). Se apunta
+  con el centro de la imagen a lo que se quiere enfocar (el casco del piloto, la cola de otro avión, un edificio) y se
+  pulsa **Ctrl+Mayús+F6**. Este mod lee a qué distancia está lo que hay en el centro y Camera6DOF lo convierte en un
+  punto: si está en un avión, va con él; si no, queda fijo en el mundo. El enfoque va hasta él con la transición y se
+  queda con él. **Ctrl+Mayús+F5** lo suelta (vuelve el enfoque automático).
+- API de Lua: `LensDOF.pick()` (pide el punto), `LensDOF.picked()` (puntos leídos, distancia del último y veces que se
+  ha pedido soltar) y `center` en `LensDOF.info()` (distancia de lo que hay en el centro).
+- Es un punto rígido, no sigue la imagen: si el piloto mueve la cabeza, el punto no va con ella. La distancia se lee de
+  la GPU y llega dos o tres fotogramas después: con un avión que cruza rápido por delante de una cámara quieta, el punto
+  puede quedar un par de metros desplazado; con la cámara volando junto al avión, no.
+- La imagen no cambia y las teclas de antes siguen igual. La tabla de controles del configurador lleva las dos teclas nuevas.
+
+**Reinstalar:** el mod con OvGME (cambian `lensdof.dll` y `lensdof.hlsl`) y Camera6DOF v0.35.0.
+
+**Probar:** en la vista onboard, apuntar al casco del piloto y pulsar Ctrl+Mayús+F6: el enfoque va al casco y se queda
+en él al mover la cámara. Lo mismo con la cola de otro avión de la formación y con un punto del suelo. Ctrl+Mayús+F5
+para soltar. El registro apunta `punto del centro: X m` en cada lectura.
+
 ## v0.10.18
 
 - **Los destellos (fantasmas, velo y estrella) los da solo el sol** (lo pidió el usuario). Con el sol detrás de la cámara,

@@ -182,6 +182,11 @@ try:
     ok(m and abs(float(m[-1][0]) - 30) < 1.5 and m[-1][2] == 'modelo',
        'autofoco estable: el avion que se tapa a ratos sigue enfocado (%s)' % (m[-1:] if m else lgp[-200:]))
 
+    # punto del centro (v0.11.0): al pedirlo, el registro da la distancia de lo que hay en el centro (el avion, a 30 m)
+    _, lgq = dibujar('punto', 2, entorno={'LENSDOF_PRUEBA_PUNTO': '1'}, strength=100, max_radius=5, **sinfx)
+    mq = re.findall(r'punto del centro: ([\d.]+) m', lgq)
+    ok(len(mq) == 1 and abs(float(mq[0]) - 30) < 1.5, 'punto del centro: una lectura, a la distancia del avion (%s)' % (mq or lgq[-200:]))
+
     # luces puntuales desenfocadas (v0.8): con bokeh_sprites cada una se dibuja con el disco de la lente. Escena de 40 luces
     # sobre fondo oscuro; con el Trioplan el borde del disco es mas claro que su centro (aro) y la luz total se conserva
     lu = dict(strength=20, sensor_mm=100, max_radius=4, **sinfx)

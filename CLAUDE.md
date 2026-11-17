@@ -98,6 +98,11 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   con R32): [0] enfoque suavizado, buscado, k, radio; [1] distancias mín./máx., FOV; [2] punto de enfoque y su origen
   (0 centro, 1 modelo, 2 externo, 3 fijo) y luminancia media; [3] y [4] luz dominante (fantasmas); [5] modelo enfocado
   (x, y, distancia, válido) y [6] tiempos del autofoco estable. Se lee cada 10 aplicaciones (registro y `LensDOF.info()`).
+- Punto del centro (v0.11.0): `uState[29]` = distancia de lo que hay en el centro de la imagen (`info().center`).
+  Ctrl+Mayús+F6 o `LensDOF.pick()` piden leer el estado en la aplicación siguiente (`g_pickReq`); al llegar sube
+  `g_pickSeq` con `g_pickDist` (`LensDOF.picked()` → n.º, distancia, n.º de «soltar» = Ctrl+Mayús+F5). Quien sigue el
+  punto es Camera6DOF (`dof.lua`, v0.35.0: en ejes del avión más próximo o fijo en el mundo). Prueba
+  `LENSDOF_PRUEBA_PUNTO`.
 - Coste en la GPU: marcas de tiempo al empezar y al acabar `runLens` y cinco intermedias (`QMARK`, `g_qMid`, v0.10.9); el
   registro da el total en la línea `estado` y debajo `GPU por pasos (ms)` (preparación, capas, desenfoque, filtro,
   destellos, composición). En Wine los tiempos no valen (dibuja por software). `debug = 5` (v0.10.12) es la prueba de coste:
@@ -142,7 +147,7 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   `// FUENTE-FIN`). En las pruebas, `LENSDOF_PRUEBA_AVISO` saca un aviso desde el arranque.
 - **API de Lua**: `luaopen_lensdof` busca las funciones de Lua 5.1 en el módulo que la llama (`__builtin_return_address`
   → lua.dll de DCS) y crea la tabla global `LensDOF` (`focus`, `set(k, v [, s])`, `profile([x [, s]])`, `profiles`,
-  `aperture`, `info`, `osd(texto [, s])`). Los
+  `aperture`, `info`, `osd(texto [, s])`, `pick()`, `picked()`). Los
   hilos de Lua y de dibujo comparten ajustes y estado con el bloqueo `g_cs`. Enfoque externo: caduca a los 0,5 s.
 - **Camera6DOF** (v0.24.0 o posterior): su `dof.lua` (motor: lista propia de aviones para el foco, tomar foco con
   transición, fijo o siguiendo) y `hook_dof.lua` (diafragma y lente elegidos y tomados, `dof_set`, estado para Touch

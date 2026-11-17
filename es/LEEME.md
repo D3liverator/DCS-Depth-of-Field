@@ -1,4 +1,4 @@
-# DCS-Depth-of-Field v0.10.18
+# DCS-Depth-of-Field v0.11.0
 
 Profundidad de campo de cámara de verdad para DCS World, **también en la vista libre (F11)**, pensada para grabar
 airshows: enfoca el avión que tienes en el centro de la imagen y desenfoca el fondo y lo que queda delante según el FOV
@@ -34,6 +34,15 @@ Funciona solo: al entrar en una misión enfoca lo que haya en el centro de la im
 | Ctrl+Mayús+F10 | Relee los ajustes, los perfiles y los shaders sin reiniciar DCS |
 | Ctrl+Mayús+F9 | Siguiente perfil de lente |
 | Ctrl+Mayús+F7 / F8 | Abre / cierra el diafragma un paso (f/1.4, 2, 2.8, 4, 5.6…) |
+| Ctrl+Mayús+F6 | Enfoca el punto que hay en el centro de la imagen y lo sigue (con Camera6DOF v0.35.0 o posterior) |
+| Ctrl+Mayús+F5 | Suelta el punto: vuelve el enfoque automático |
+
+**Enfocar un punto elegido** (con Camera6DOF): se apunta con el centro de la imagen a lo que se quiere enfocar (el casco
+del piloto, la cola de otro avión, un edificio) y se pulsa Ctrl+Mayús+F6. Este mod lee a qué distancia está y Camera6DOF
+lo convierte en un punto: si está en un avión (a menos de 40 m de su centro), el punto va con el avión, maniobre lo que
+maniobre y se mueva la cámara lo que se mueva; si no, queda fijo en el mundo. El enfoque va hasta él con la transición
+y se queda con él hasta que se suelta (Ctrl+Mayús+F5, o volver al enfoque automático desde Touch Portal). Sigue un punto
+rígido, no la imagen: si el piloto mueve la cabeza, el punto no va con ella. Sin Camera6DOF la tecla no hace nada.
 
 Con `osd = 1` en `LensDOF.cfg`, al cambiar de perfil o de diafragma sale un **aviso en pantalla** abajo en el centro (lo
 dibuja el propio mod, así que también se ve en multijugador), y también los avisos de Camera6DOF. Viene **apagado**
@@ -249,7 +258,9 @@ La DLL deja la tabla global `LensDOF` en el entorno de los hooks de DCS (`Script
 | `LensDOF.osd(texto [, s])` | Aviso en pantalla durante `s` segundos (2,5 por defecto), si `osd = 1`. Solo ASCII (las vocales con acento y la ñ pierden la tilde). |
 | `LensDOF.profiles()` | Lista de perfiles. |
 | `LensDOF.aperture(paso)` | `1` cierra un paso, `-1` abre uno. Devuelve el número f. |
-| `LensDOF.info()` | Estado: perfil, número f, distancia enfocada (`focus`), de dónde sale (`source`), FOV… |
+| `LensDOF.info()` | Estado: perfil, número f, distancia enfocada (`focus`), de dónde sale (`source`), FOV, distancia de lo que hay en el centro de la imagen (`center`)… |
+| `LensDOF.pick()` | Pide la distancia de lo que hay en el centro de la imagen (como Ctrl+Mayús+F6). Devuelve si el efecto está en marcha. |
+| `LensDOF.picked()` | Devuelve tres números: cuántos puntos se han leído, la distancia del último (m, a lo largo del eje de la cámara) y cuántas veces se ha pedido soltar el punto (Ctrl+Mayús+F5). |
 
 ## Registro y problemas
 

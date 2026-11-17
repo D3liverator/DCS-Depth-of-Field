@@ -466,6 +466,7 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 	float lprev = uState[11];
 	if (lprev > 0.0 && lprev < 1.0e6) lavg = exp(lerp(log(lprev), log(lavg), saturate(1.0 - exp(-pDt / 0.5))));	// adaptacion de 0,5 s
 	stateSet(2, float4(fp, origin, lavg));
+	uState[29] = distAt(c);		// lo que hay en el centro de la imagen (para enfocar un punto elegido: LensDOF.pick)
 }
 
 // ----- CS_Down: media resolucion --------------------------------------------------------------------------

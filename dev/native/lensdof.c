@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.10.18"
+#define LENSDOF_VERSION "0.11.0"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -1205,6 +1205,12 @@ static void stateRestore(ID3D11DeviceContext *c, StateBlock *b) {
 
 /* lectura (sin esperar) del estado de la GPU para el registro */
 static int g_readPending;
+/* Punto del centro (v0.11.0): al pedirlo (Ctrl+Mayus+F6 o LensDOF.pick()) se lee el estado en la aplicacion siguiente, y
+   cuando llega se apunta la distancia de lo que hay en el centro de la imagen (uState[29]) y sube g_pickSeq. Quien sigue
+   el punto es Camera6DOF, que mira LensDOF.picked(). g_relSeq: Ctrl+Mayus+F5 (soltar el punto) */
+static int g_pickReq;			/* 0 nada, 1 pedido, 2 lectura en camino */
+static int g_pickSeq, g_relSeq;
+static float g_pickDist;
 static float g_lastState[32];
 static int g_haveState;
 static ULONGLONG g_lastRunTick;	/* ultima vez que se aplico el efecto */
@@ -1213,7 +1219,13 @@ static void readbackPoll(void) {
 	if (!g_readPending || !g_stateRead) return;
 	D3D11_MAPPED_SUBRESOURCE m;
 	HRESULT hr = ID3D11DeviceContext_Map(g_imm, (ID3D11Resource *)g_stateRead, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
-	if (hr == S_OK) { memcpy(g_lastState, m.pData, sizeof(g_lastState)); ID3D11DeviceContext_Unmap(g_imm, (ID3D11Resource *)g_stateRead, 0); g_readPending = 0; g_haveState = 1; }
+	if (hr == S_OK) {
+		memcpy(g_lastState, m.pData, sizeof(g_lastState)); ID3D11DeviceContext_Unmap(g_imm, (ID3D11Resource *)g_stateRead, 0); g_readPending = 0; g_haveState = 1;
+		if (g_pickReq == 2) {
+			g_pickReq = 0; g_pickDist = g_lastState[29]; g_pickSeq++;
+			slog("punto del centro: %.2f m", g_pickDist);
+		}
+	}
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1517,9 +1529,10 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	}
 
 	/* estado para el registro (cada 60 aplicaciones) */
-	if (g_stateRead && !g_readPending && (g_runs % 10) == 0) {
+	if (g_stateRead && !g_readPending && ((g_runs % 10) == 0 || g_pickReq == 1)) {
 		ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)g_stateRead, (ID3D11Resource *)g_state);
 		g_readPending = 1;
+		if (g_pickReq == 1) g_pickReq = 2;		/* esta lectura es posterior a la peticion */
 	}
 	stateRestore(c, &g_sb);
 
@@ -1717,6 +1730,8 @@ static void onPresent(IDXGISwapChain *sc) {
 	}
 	if (keyEdge(4, VK_F7)) { EnterCriticalSection(&g_cs); apertureStep(-1); logLens("Ctrl+Mayus+F7"); osdLens(); LeaveCriticalSection(&g_cs); }
 	if (keyEdge(5, VK_F8)) { EnterCriticalSection(&g_cs); apertureStep(1); logLens("Ctrl+Mayus+F8"); osdLens(); LeaveCriticalSection(&g_cs); }
+	if (keyEdge(6, VK_F6)) { EnterCriticalSection(&g_cs); if (!g_pickReq) g_pickReq = 1; LeaveCriticalSection(&g_cs); slog("Ctrl+Mayus+F6: enfocar el punto del centro"); }
+	if (keyEdge(7, VK_F5)) { EnterCriticalSection(&g_cs); g_relSeq++; LeaveCriticalSection(&g_cs); slog("Ctrl+Mayus+F5: soltar el punto"); }
 	if (keyEdge(2, VK_F12)) { g_cfg.enabled = !g_cfg.enabled; slog("Ctrl+Mayus+F12: efecto %s", g_cfg.enabled ? "encendido" : "apagado"); }
 
 	ULONGLONG now = GetTickCount64();
@@ -1953,6 +1968,24 @@ static int l_osd(lua_State *L) {
 	return 1;
 }
 
+/* LensDOF.pick(): pide la distancia de lo que hay en el centro de la imagen (como Ctrl+Mayus+F6); devuelve si el efecto
+   esta en marcha (si no, no llegara). LensDOF.picked(): n. de puntos leidos, distancia del ultimo (m, a lo largo del eje
+   de la camara) y n. de veces que se ha pedido soltar (Ctrl+Mayus+F5) */
+static int l_pick(lua_State *L) {
+	EnterCriticalSection(&g_cs);
+	if (!g_pickReq) g_pickReq = 1;
+	LeaveCriticalSection(&g_cs);
+	LA.pushboolean(L, (GetTickCount64() - g_lastRunTick) < 1000);
+	return 1;
+}
+static int l_picked(lua_State *L) {
+	EnterCriticalSection(&g_cs);
+	int seq = g_pickSeq, rel = g_relSeq; float d = g_pickDist;
+	LeaveCriticalSection(&g_cs);
+	LA.pushnumber(L, seq); LA.pushnumber(L, d); LA.pushnumber(L, rel);
+	return 3;
+}
+
 /* LensDOF.profile([nombre | numero | "+1" | "-1"]): elige perfil; devuelve el nombre del perfil en uso */
 static int l_profile(lua_State *L) {
 	char name[48];
@@ -2026,6 +2059,7 @@ static int l_info(lua_State *L) {
 	if (have) {
 		tnum(L, "focus", st[0]); tnum(L, "target", st[1]); tstr(L, "source", orig[o]);
 		tnum(L, "fov", st[6] * 57.29578f); tnum(L, "near", st[4]); tnum(L, "far", st[5]);
+		tnum(L, "center", st[29]);
 	}
 	tbool(L, "running", (GetTickCount64() - g_lastRunTick) < 1000);
 	return 1;
@@ -2041,6 +2075,8 @@ static int luaRegister(lua_State *L, HMODULE m) {
 	LA.pushcclosure(L, l_aperture, 0); LA.setfield(L, -2, "aperture");
 	LA.pushcclosure(L, l_info, 0); LA.setfield(L, -2, "info");
 	LA.pushcclosure(L, l_osd, 0); LA.setfield(L, -2, "osd");
+	LA.pushcclosure(L, l_pick, 0); LA.setfield(L, -2, "pick");
+	LA.pushcclosure(L, l_picked, 0); LA.setfield(L, -2, "picked");
 	LA.pushstring(L, LENSDOF_VERSION); LA.setfield(L, -2, "version");
 	LA.pushvalue(L, -1); LA.setfield(L, LUA_GLOBALSINDEX, "LensDOF");	/* global LensDOF; la tabla queda para require */
 	slog("API de Lua: tabla global LensDOF");
@@ -2065,6 +2101,7 @@ __declspec(dllexport) int luaopen_lensdof(lua_State *L) {
 	{	/* solo pruebas (dev/wine): un aviso en pantalla desde el arranque */
 		char t[80];
 		if (GetEnvironmentVariableA("LENSDOF_PRUEBA_AVISO", t, sizeof(t)) > 0) osdText(t, 600.0f);
+		if (GetEnvironmentVariableA("LENSDOF_PRUEBA_PUNTO", t, sizeof(t)) > 0) g_pickReq = 1;	/* pruebas: pide el punto del centro al arrancar */
 	}
 	install();
 	return (L && luaRegister(L, lm)) ? 1 : 0;

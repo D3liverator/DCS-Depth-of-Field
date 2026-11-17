@@ -55,6 +55,11 @@ ok(math.abs(LensDOF.info().fnumber - 1.4) < 1e-3 and LensDOF.info().transitionin
 ok(LensDOF.set('profile', 'Biotar 75') == true and LensDOF.profile() == 'Biotar 75', 'set profile por nombre')
 ok(LensDOF.set('profile', 'no existe') == false, 'set profile desconocido: false')
 ok(LensDOF.osd('x') == false and LensDOF.info().osd == false, 'osd = 0 en el paquete: el aviso viene apagado')
+-- v0.11.0: punto del centro (sin dibujo no llega ninguno, pero la API responde)
+do local n, d, r = LensDOF.picked()
+  ok(n == 0 and d == 0 and r == 0, 'picked: sin puntos todavia (0, 0, 0)')
+  ok(LensDOF.pick() == false, 'pick: sin el efecto en marcha devuelve false')
+  local n2 = LensDOF.picked(); ok(n2 == 0, 'picked: sigue sin puntos') end
 LensDOF.set('osd', 1)
 ok(LensDOF.osd('Prueba de aviso') == true, 'osd: se muestra')
 LensDOF.set('osd', 0)
