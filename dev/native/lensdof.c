@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.11.0"
+#define LENSDOF_VERSION "0.11.1"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -71,6 +71,7 @@ typedef struct {
 	float transition;			/* s: transicion por defecto (la usa Camera6DOF al tomar foco, apertura o perfil) */
 	float bokeh_lights;			/* realce de las luces pequenas en lo desenfocado */
 	float focus_hold, focus_switch;	/* autofoco estable: s que se mantiene un modelo perdido / que otro tiene que ganar */
+	int warn;					/* 1 = aviso en pantalla si LensDOF no consigue aplicarse (v0.11.1) */
 	int history;				/* 1 = lo que tapa el primer plano se toma de los fotogramas anteriores */
 	int bokeh_sprites;			/* 1 = las luces puntuales desenfocadas se salpican con su disco (aro, color, remolino) */
 } Config;
@@ -137,7 +138,7 @@ static void cfgDefaults(Config *c) {
 	c->vignette = 1; c->ca_lateral = 1; c->flare = 1; c->flare_threshold = 16; c->breathing = 1; c->breath_near = 20; c->breath_far = 3000;
 	c->fnumber = 0.0f; c->sensor_mm = 36.0f; c->strength = 1.0f; c->max_radius = 5.0f;
 	c->focus_manual = 0.0f; c->focus_smooth = 0.3f; c->focus_max = 20000.0f; c->focus_spread = 0.01f;
-	c->osd = 0; c->transition = 2.0f; c->bokeh_lights = 1.0f; c->focus_hold = 0.6f; c->focus_switch = 0.4f; c->bokeh_sprites = 1; c->history = 0;
+	c->osd = 0; c->transition = 2.0f; c->bokeh_lights = 1.0f; c->focus_hold = 0.6f; c->focus_switch = 0.4f; c->bokeh_sprites = 1; c->history = 0; c->warn = 1;
 }
 
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
@@ -199,6 +200,7 @@ static void cfgLoad(void) {
 		else if (!strcmp(key, "focus_switch")) c.focus_switch = v;
 		else if (!strcmp(key, "bokeh_sprites")) c.bokeh_sprites = v != 0;
 		else if (!strcmp(key, "history")) c.history = v != 0;
+		else if (!strcmp(key, "warn")) c.warn = v != 0;
 		else slog("ajustes: clave desconocida '%s'", key);
 	}
 	fclose(f);
@@ -735,6 +737,9 @@ static const char *g_gpuStepName[QM + 1] = { "preparacion", "capas", "desenfoque
 
 /* contadores */
 static volatile LONG g_frames, g_toneSeen, g_runs, g_skipNoDepth, g_skipNoView, g_skipErr;
+/* lo mismo sin poner a cero (para el aviso de que no funciona, v0.11.1) y fotogramas con la escena 3D de DCS */
+static volatile LONG g_hTone, g_hRuns, g_hNoDepth, g_hNoView, g_hErr, g_hScene;
+static int g_sceneFrame;
 static int g_ranThisFrame;
 static int g_lutThisFrame, g_lutPrevFrame;	/* se vio el tone mapping con LUT en este fotograma / en el anterior */
 static LARGE_INTEGER g_qpf, g_lastRun;
@@ -782,11 +787,11 @@ static int buildShaders(UINT ms) {
 	if (!p_D3DCompile) {
 		HMODULE h = LoadLibraryW(L"d3dcompiler_47.dll");
 		if (h) p_D3DCompile = (PFN_D3DCompile)(void *)GetProcAddress(h, "D3DCompile");
-		if (!p_D3DCompile) { slog("no se encuentra d3dcompiler_47.dll"); return 0; }
+		if (!p_D3DCompile) { g_shBroken = 1; slog("no se encuentra d3dcompiler_47.dll: efecto desactivado"); return 0; }
 	}
 	wchar_t p[MAX_PATH]; swprintf(p, MAX_PATH, L"%ls\\lensdof.hlsl", g_dir);
 	size_t n = 0; char *src = readFileW(p, &n);
-	if (!src) { slog("no se puede leer lensdof.hlsl"); return 0; }
+	if (!src) { g_shBroken = 1; slog("no se puede leer lensdof.hlsl: efecto desactivado (reinstala el mod o pulsa Ctrl+Mayus+F10)"); return 0; }
 	LARGE_INTEGER t0, t1; QueryPerformanceCounter(&t0);
 	ID3DBlob *b;
 	int ok = 1;
@@ -1092,6 +1097,7 @@ static int chkDsv(void *v) {	/* 1 = profundidad D32F a tamano de pantalla */
 static void onSetTargets(ID3D11DeviceContext *c, UINT n, ID3D11RenderTargetView *const *rtv, ID3D11DepthStencilView *dsv) {
 	if (c != g_imm || !dsv || n < 1 || !rtv || !rtv[0] || !g_scW) return;
 	if (!viewVerdict(dsv, chkDsv) || !viewVerdict(rtv[0], chkRtv)) return;
+	g_sceneFrame = 1;		/* DCS esta dibujando la escena 3D en este fotograma */
 	ID3D11Resource *r = NULL; ID3D11DepthStencilView_GetResource(dsv, &r);
 	if (!r) return;
 	if (r != g_depthRes) {
@@ -1235,10 +1241,10 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	ID3D11Resource *hdr = NULL; ID3D11ShaderResourceView_GetResource(hdrSrv, &hdr);
 	D3D11_TEXTURE2D_DESC hd;
 	if (!texDesc(hdr, &hd)) { SAFE_RELEASE(hdr); return; }
-	if (!g_depthRes) { InterlockedIncrement(&g_skipNoDepth); SAFE_RELEASE(hdr); return; }
+	if (!g_depthRes) { InterlockedIncrement(&g_skipNoDepth); InterlockedIncrement(&g_hNoDepth); SAFE_RELEASE(hdr); return; }
 	D3D11_TEXTURE2D_DESC dd; texDesc(g_depthRes, &dd);
 	if (dd.Width != hd.Width || dd.Height != hd.Height || dd.SampleDesc.Count != hd.SampleDesc.Count) {
-		InterlockedIncrement(&g_skipNoDepth); SAFE_RELEASE(hdr); return;
+		InterlockedIncrement(&g_skipNoDepth); InterlockedIncrement(&g_hNoDepth); SAFE_RELEASE(hdr); return;
 	}
 	/* datos de la vista de DCS (cPerView, b7): los que DCS tenga puestos ahora */
 	ID3D11Buffer *view = NULL;
@@ -1246,7 +1252,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	if (!view) ID3D11DeviceContext_VSGetConstantBuffers(c, 7, 1, &view);
 	if (!view) ID3D11DeviceContext_CSGetConstantBuffers(c, 7, 1, &view);
 	if (view) { D3D11_BUFFER_DESC bd; ID3D11Buffer_GetDesc(view, &bd); if (bd.ByteWidth < 1616) SAFE_RELEASE(view); }
-	if (!view) { InterlockedIncrement(&g_skipNoView); SAFE_RELEASE(hdr); return; }
+	if (!view) { InterlockedIncrement(&g_skipNoView); InterlockedIncrement(&g_hNoView); SAFE_RELEASE(hdr); return; }
 
 	UINT ms = hd.SampleDesc.Count;
 	int ok = buildFixed();
@@ -1255,7 +1261,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	if (ok) ok = buildDepthSrv();
 	if (ok) { D3D11_SHADER_RESOURCE_VIEW_DESC sv; ID3D11ShaderResourceView_GetDesc(hdrSrv, &sv);
 	          ok = buildHdrRtv(hdr, isHdrFmt(sv.Format) && sv.Format != DXGI_FORMAT_R16G16B16A16_TYPELESS ? sv.Format : DXGI_FORMAT_R16G16B16A16_FLOAT, ms); }
-	if (!ok) { InterlockedIncrement(&g_skipErr); SAFE_RELEASE(view); SAFE_RELEASE(hdr); return; }
+	if (!ok) { InterlockedIncrement(&g_skipErr); InterlockedIncrement(&g_hErr); SAFE_RELEASE(view); SAFE_RELEASE(hdr); return; }
 
 	/* parametros */
 	LARGE_INTEGER now; QueryPerformanceCounter(&now);
@@ -1541,7 +1547,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 		ID3D11DeviceContext_End(c, (ID3D11Asynchronous *)g_qDis[qi]);
 		g_qMask[qi] = qmask; g_qUsed[qi] = 1; g_qNext = (qi + 1) % QN;
 	}
-	InterlockedIncrement(&g_runs);
+	InterlockedIncrement(&g_runs); InterlockedIncrement(&g_hRuns);
 	g_lastRunTick = GetTickCount64();
 	SAFE_RELEASE(view);
 	SAFE_RELEASE(hdr);
@@ -1631,7 +1637,7 @@ static void maybeTonemap(ID3D11DeviceContext *c) {
 	}
 	if (hdr >= 0 && lut < 0 && bloom > hdr && !g_lutPrevFrame && !g_lutThisFrame) lut = 100 + bloom;	/* sin LUT */
 	if (lut >= 0 && hdr >= 0 && isLdrFmt(rd.Format)) {
-		InterlockedIncrement(&g_toneSeen);
+		InterlockedIncrement(&g_toneSeen); InterlockedIncrement(&g_hTone);
 		g_ranThisFrame = 1;
 		if (lut < 100) g_lutThisFrame = 1;
 		if (g_hdrSlot != hdr || g_lutSlot != lut) {
@@ -1697,6 +1703,172 @@ static void firstPresent(IDXGISwapChain *sc) {
 	     (unsigned)ID3D11Device_GetFeatureLevel(g_dev), g_scW, g_scH);
 }
 
+/* ------------------------------------------------------------------------- */
+/* Aviso de que no funciona (v0.11.1)                                           */
+/* ------------------------------------------------------------------------- */
+/* LensDOF depende de reconocer el tone mapping de DCS y de sus datos de la vista: una actualizacion de DCS puede
+   dejarlo sin efecto, y hasta ahora solo lo decia el registro. Cada 2 s se mira si DCS dibuja la escena 3D y LensDOF
+   no llega a aplicarse; a los 6 s seguidos sale un aviso en pantalla durante 15 s (una vez por episodio). No puede
+   salir por el camino normal (PS_Composite), que es justo lo que no funciona: se dibuja al presentar, sobre la
+   imagen final, con un texto hecho con GDI y dos shaders minimos que van aqui dentro (no dependen de lensdof.hlsl). */
+static ULONGLONG HEALTH_MS = 2000;	/* las pruebas lo acortan (LENSDOF_PRUEBA_SALUD) */
+#define HEALTH_BAD 3
+#define HEALTH_SHOW_MS 15000
+static const char *HEALTH_WHY[5] = { "", "no reconoce el dibujo de DCS (tone mapping)", "no encuentra la profundidad de la escena",
+	"no encuentra los datos de la vista", "error en los shaders (lensdof.hlsl)" };
+static const wchar_t *HEALTH_TXT[5] = { L"", L"no reconoce el dibujo de DCS", L"no encuentra la profundidad de la escena",
+	L"no encuentra los datos de la vista", L"error en sus shaders" };
+static ULONGLONG g_hT, g_hShowUntil;
+static LONG g_hPrev[6];
+static int g_hWhy, g_hCount, g_hShown, g_hTextWhy = -1, g_hGfxBroken;
+static ID3D11VertexShader *g_hVs; static ID3D11PixelShader *g_hPs; static ID3D11BlendState *g_hBlend;
+static ID3D11ShaderResourceView *g_hSrv; static UINT g_hTexW, g_hTexH;
+static const char HEALTH_HLSL[] =
+	"Texture2D t : register(t0);\n"
+	"float4 VS(uint id : SV_VertexID, out float2 uv : TEXCOORD0) : SV_Position {\n"
+	"  uv = float2((id << 1) & 2, id & 2); return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); }\n"
+	"float4 PS(float4 p : SV_Position, float2 uv : TEXCOORD0) : SV_Target {\n"
+	"  uint w, h; t.GetDimensions(w, h);\n"
+	"  float c = t.Load(int3(min(uv * float2(w, h), float2(w - 1, h - 1)), 0)).g;\n"
+	"  return float4(lerp(float3(0.75, 0.10, 0.05), float3(1, 1, 1), c), 0.85); }\n";
+
+/* textura con el texto del aviso (dos lineas, blanco sobre negro; el shader pone el fondo) */
+static int healthText(int why) {
+	if (g_hTextWhy == why && g_hSrv) return 1;
+	SAFE_RELEASE(g_hSrv); g_hTextWhy = -1;
+	wchar_t l1[160], l2[160];
+	swprintf(l1, 160, L"LensDOF no est\u00e1 funcionando: %ls", HEALTH_TXT[why]);
+	swprintf(l2, 160, L"%ls Detalles en Saved Games\\DCS\\Logs\\LensDOF.log", why == 4 ? L"Reinstala el mod." : L"Puede que DCS se haya actualizado.");
+	int fh = (int)(g_scH * 0.024f); if (fh < 14) fh = 14;
+	HDC dc = CreateCompatibleDC(NULL);
+	if (!dc) return 0;
+	HFONT f = CreateFontW(fh, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+	HGDIOBJ of = f ? SelectObject(dc, f) : NULL;
+	SIZE s1 = { 0, 0 }, s2 = { 0, 0 };
+	GetTextExtentPoint32W(dc, l1, (int)wcslen(l1), &s1); GetTextExtentPoint32W(dc, l2, (int)wcslen(l2), &s2);
+	int pad = fh / 2, w = (s1.cx > s2.cx ? s1.cx : s2.cx) + 2 * pad, h = s1.cy + s2.cy + 2 * pad + fh / 4;
+	if (w < 16 || h < 16 || w > 8192 || h > 2048) { if (of) SelectObject(dc, of); if (f) DeleteObject(f); DeleteDC(dc); return 0; }
+	BITMAPINFO bi; memset(&bi, 0, sizeof(bi));
+	bi.bmiHeader.biSize = sizeof(bi.bmiHeader); bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h;
+	bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+	void *bits = NULL; HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+	int ok = 0;
+	if (bm && bits) {
+		HGDIOBJ ob = SelectObject(dc, bm);
+		memset(bits, 0, (size_t)w * h * 4);
+		SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255, 255, 255));
+		TextOutW(dc, pad, pad, l1, (int)wcslen(l1));
+		TextOutW(dc, pad, pad + s1.cy + fh / 4, l2, (int)wcslen(l2));
+		GdiFlush();
+		D3D11_TEXTURE2D_DESC td; memset(&td, 0, sizeof(td));
+		td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		D3D11_SUBRESOURCE_DATA sd = { bits, (UINT)w * 4, 0 };
+		ID3D11Texture2D *tx = NULL;
+		if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_dev, &td, &sd, &tx)) && tx) {
+			if (SUCCEEDED(ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)tx, NULL, &g_hSrv)) && g_hSrv) {
+				g_hTexW = w; g_hTexH = h; g_hTextWhy = why; ok = 1;
+			}
+			ID3D11Texture2D_Release(tx);
+		}
+		SelectObject(dc, ob);
+	}
+	if (bm) DeleteObject(bm);
+	if (of) SelectObject(dc, of);
+	if (f) DeleteObject(f);
+	DeleteDC(dc);
+	return ok;
+}
+
+static int healthGfx(void) {
+	if (g_hVs && g_hPs && g_hBlend) return 1;
+	if (g_hGfxBroken) return 0;
+	g_hGfxBroken = 1;		/* un solo intento: si falla, queda el registro */
+	if (!p_D3DCompile) {
+		HMODULE h = LoadLibraryW(L"d3dcompiler_47.dll");
+		if (h) p_D3DCompile = (PFN_D3DCompile)(void *)GetProcAddress(h, "D3DCompile");
+		if (!p_D3DCompile) return 0;
+	}
+	ID3DBlob *bv = NULL, *bp = NULL, *e = NULL;
+	if (FAILED(p_D3DCompile(HEALTH_HLSL, sizeof(HEALTH_HLSL) - 1, "aviso", NULL, NULL, "VS", "vs_5_0", 0, 0, &bv, &e))) { SAFE_RELEASE(e); return 0; }
+	SAFE_RELEASE(e);
+	if (FAILED(p_D3DCompile(HEALTH_HLSL, sizeof(HEALTH_HLSL) - 1, "aviso", NULL, NULL, "PS", "ps_5_0", 0, 0, &bp, &e))) { SAFE_RELEASE(e); SAFE_RELEASE(bv); return 0; }
+	SAFE_RELEASE(e);
+	ID3D11Device_CreateVertexShader(g_dev, ID3D10Blob_GetBufferPointer(bv), ID3D10Blob_GetBufferSize(bv), NULL, &g_hVs);
+	ID3D11Device_CreatePixelShader(g_dev, ID3D10Blob_GetBufferPointer(bp), ID3D10Blob_GetBufferSize(bp), NULL, &g_hPs);
+	ID3D10Blob_Release(bv); ID3D10Blob_Release(bp);
+	D3D11_BLEND_DESC bd; memset(&bd, 0, sizeof(bd));
+	bd.RenderTarget[0].BlendEnable = TRUE;
+	bd.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA; bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA; bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+	bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE; bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE; bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_MAX;
+	bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+	ID3D11Device_CreateBlendState(g_dev, &bd, &g_hBlend);
+	if (!(g_hVs && g_hPs && g_hBlend)) return 0;
+	g_hGfxBroken = 0;
+	return 1;
+}
+
+/* dibuja el aviso sobre la imagen que se va a presentar; deja el estado de D3D como estaba */
+static void healthDraw(IDXGISwapChain *sc) {
+	static int told;
+	if (!g_dev || !g_imm || !g_scW) return;
+	if (!healthGfx() || !healthText(g_hWhy)) {
+		if (!told) { told = 1; slog("el aviso en pantalla no se puede dibujar (shaders %d, texto %d)", g_hVs && g_hPs && g_hBlend, g_hSrv != NULL); }
+		return;
+	}
+	ID3D11Texture2D *bb = NULL;
+	if (FAILED(IDXGISwapChain_GetBuffer(sc, 0, &IID_ID3D11Texture2D, (void **)&bb)) || !bb) return;
+	ID3D11RenderTargetView *rtv = NULL;
+	if (FAILED(ID3D11Device_CreateRenderTargetView(g_dev, (ID3D11Resource *)bb, NULL, &rtv)) || !rtv) { ID3D11Texture2D_Release(bb); return; }
+	ID3D11DeviceContext *c = g_imm;
+	stateSave(c, &g_sb);
+	float w = (float)g_hTexW, h = (float)g_hTexH;
+	if (w > (float)g_scW) { h *= (float)g_scW / w; w = (float)g_scW; }
+	D3D11_VIEWPORT vp = { floorf(((float)g_scW - w) * 0.5f), floorf((float)g_scH * 0.06f), w, h, 0.0f, 1.0f };
+	FLOAT bf[4] = { 0, 0, 0, 0 };
+	ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rtv, NULL);
+	ID3D11DeviceContext_OMSetBlendState(c, g_hBlend, bf, 0xffffffff);
+	ID3D11DeviceContext_OMSetDepthStencilState(c, NULL, 0);
+	ID3D11DeviceContext_RSSetState(c, NULL);
+	ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
+	ID3D11DeviceContext_IASetInputLayout(c, NULL);
+	ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	ID3D11DeviceContext_VSSetShader(c, g_hVs, NULL, 0);
+	ID3D11DeviceContext_GSSetShader(c, NULL, NULL, 0);
+	ID3D11DeviceContext_HSSetShader(c, NULL, NULL, 0);
+	ID3D11DeviceContext_DSSetShader(c, NULL, NULL, 0);
+	ID3D11DeviceContext_PSSetShader(c, g_hPs, NULL, 0);
+	ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &g_hSrv);
+	ID3D11DeviceContext_Draw(c, 3, 0);
+	stateRestore(c, &g_sb);
+	ID3D11RenderTargetView_Release(rtv); ID3D11Texture2D_Release(bb);
+}
+
+/* cada HEALTH_MS: DCS dibuja la escena y LensDOF no se aplica? */
+static void healthTick(ULONGLONG now) {
+	if (g_sceneFrame) { InterlockedIncrement(&g_hScene); g_sceneFrame = 0; }
+	if (!g_hT) g_hT = now;
+	if (now - g_hT < HEALTH_MS) return;
+	g_hT = now;
+	LONG cur[6] = { g_hScene, g_hTone, g_hRuns, g_hNoDepth, g_hNoView, g_hErr }, d[6];
+	for (int i = 0; i < 6; i++) { d[i] = cur[i] - g_hPrev[i]; g_hPrev[i] = cur[i]; }
+	int why = 0;
+	LONG need = (LONG)(HEALTH_MS / 100);		/* fotogramas con escena para contar: 20 en 2 s */
+	if (g_cfg.enabled && g_cfg.debug != 4) {
+		if (g_shBroken || g_broken) { if (d[0] >= need) why = 4; }
+		else if (d[1] == 0) { if (d[0] >= need) why = 1; }			/* hay escena y no se ve el tone mapping */
+		else if (d[2] == 0) why = (d[5] > 0) ? 4 : (d[4] > 0) ? 3 : (d[3] > 0) ? 2 : 0;
+	}
+	if (!why) { g_hWhy = 0; g_hCount = 0; g_hShown = 0; return; }
+	if (why != g_hWhy) { g_hWhy = why; g_hCount = 0; g_hShown = 0; }
+	if (++g_hCount >= HEALTH_BAD && !g_hShown) {
+		g_hShown = 1;
+		g_hShowUntil = now + HEALTH_SHOW_MS;
+		slog("AVISO: LensDOF no esta funcionando: %s. %s; aviso en pantalla durante %d s%s", HEALTH_WHY[why],
+		     why == 4 ? "Reinstala el mod" : "Puede que DCS se haya actualizado", HEALTH_SHOW_MS / 1000, g_cfg.warn ? "" : " (apagado: warn = 0)");
+	}
+}
+
 static void onPresent(IDXGISwapChain *sc) {
 	if (!g_dev) firstPresent(sc);
 	else {
@@ -1716,6 +1888,7 @@ static void onPresent(IDXGISwapChain *sc) {
 		slog("Ctrl+Mayus+F10: recargar ajustes y shaders");
 		EnterCriticalSection(&g_cs); cfgLoad(); profLoad(); memset(g_anim, 0, sizeof(g_anim)); g_profFrom = -1; logLens("lente"); LeaveCriticalSection(&g_cs);
 		releaseShaders(); g_shBroken = 0; g_broken = 0;
+		g_hWhy = 0; g_hCount = 0; g_hShown = 0;		/* y el aviso de que no funciona empieza de nuevo */
 	}
 	if (keyEdge(1, VK_F11)) {
 		static const char *names[5] = { "normal", "mapa de desenfoque", "solo copia de la imagen", "solo calculo (sin escribir)", "solo deteccion" };
@@ -1735,6 +1908,8 @@ static void onPresent(IDXGISwapChain *sc) {
 	if (keyEdge(2, VK_F12)) { g_cfg.enabled = !g_cfg.enabled; slog("Ctrl+Mayus+F12: efecto %s", g_cfg.enabled ? "encendido" : "apagado"); }
 
 	ULONGLONG now = GetTickCount64();
+	healthTick(now);
+	if (g_hWhy && g_hShown && g_cfg.warn && now < g_hShowUntil) healthDraw(sc);
 	if (!g_lastStat) g_lastStat = now;
 	if (now - g_lastStat >= 10000) {
 		LONG f = nf - g_lastFrames; if (f <= 0) f = 1;
@@ -1928,6 +2103,7 @@ static int setKey(const char *k, double v, float secs) {
 	else if (!strcmp(k, "osd")) c->osd = v != 0;
 	else if (!strcmp(k, "bokeh_sprites")) c->bokeh_sprites = v != 0;
 	else if (!strcmp(k, "history")) c->history = v != 0;
+	else if (!strcmp(k, "warn")) c->warn = v != 0;
 	else if (!strcmp(k, "transition")) c->transition = clampf(f, 0.0f, 30.0f);
 	else return 0;
 	cfgClampFx(c);
@@ -2054,7 +2230,7 @@ static int l_info(lua_State *L) {
 	tnum(L, "focus_smooth", c.focus_smooth); tnum(L, "focus_hold", c.focus_hold); tnum(L, "focus_switch", c.focus_switch);
 	tnum(L, "vignette", c.vignette); tnum(L, "ca_lateral", c.ca_lateral); tnum(L, "flare", c.flare);
 	tnum(L, "breathing", c.breathing); tnum(L, "bokeh_lights", c.bokeh_lights);
-	tbool(L, "osd", c.osd); tbool(L, "bokeh_sprites", c.bokeh_sprites); tbool(L, "history", c.history); tnum(L, "transition", c.transition); tbool(L, "transitioning", anim);
+	tbool(L, "osd", c.osd); tbool(L, "bokeh_sprites", c.bokeh_sprites); tbool(L, "history", c.history); tbool(L, "warn", c.warn); tnum(L, "transition", c.transition); tbool(L, "transitioning", anim);
 	tnum(L, "external", ext);
 	if (have) {
 		tnum(L, "focus", st[0]); tnum(L, "target", st[1]); tstr(L, "source", orig[o]);
@@ -2101,6 +2277,7 @@ __declspec(dllexport) int luaopen_lensdof(lua_State *L) {
 	{	/* solo pruebas (dev/wine): un aviso en pantalla desde el arranque */
 		char t[80];
 		if (GetEnvironmentVariableA("LENSDOF_PRUEBA_AVISO", t, sizeof(t)) > 0) osdText(t, 600.0f);
+		if (GetEnvironmentVariableA("LENSDOF_PRUEBA_SALUD", t, sizeof(t)) > 0 && atoi(t) > 0) HEALTH_MS = (ULONGLONG)atoi(t);
 		if (GetEnvironmentVariableA("LENSDOF_PRUEBA_PUNTO", t, sizeof(t)) > 0) g_pickReq = 1;	/* pruebas: pide el punto del centro al arrancar */
 	}
 	install();

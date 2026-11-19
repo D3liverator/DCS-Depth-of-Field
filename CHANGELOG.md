@@ -3,6 +3,26 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.11.1
+
+- **Aviso en pantalla si el mod deja de funcionar.** El mod depende de reconocer una pasada concreta del dibujo de DCS
+  y de datos internos suyos; si una actualización de DCS los cambia, hasta ahora solo lo decía el registro y se
+  descubría al mirar la grabación. Ahora, si DCS dibuja la escena y el mod lleva 6 segundos sin poder aplicarse, sale
+  un cartel rojo arriba en el centro durante 15 segundos con el motivo (no reconoce el dibujo de DCS, no encuentra la
+  profundidad, no encuentra los datos de la vista o error en sus shaders) y `LensDOF.log` lo apunta en una línea
+  `AVISO:`. Sale una vez por episodio: no vuelve mientras siga igual, y sí si se arregla y vuelve a fallar o tras
+  recargar los ajustes (Ctrl+Mayús+F10). No sale en los menús, ni con el mod apagado (Ctrl+Mayús+F12).
+- Ajuste nuevo `warn` (1 = con aviso; 0 = solo el registro), también en el configurador.
+- El cartel no pasa por los shaders del mod (`lensdof.hlsl`), así que sale también cuando lo que falla son ellos.
+
+**Reinstalar:** el mod entero con OvGME (cambian `lensdof.dll`, `LensDOF.cfg` y el configurador). Si conservas tu
+`LensDOF.cfg`, no hace falta añadir nada: sin la línea `warn` el aviso está encendido.
+
+**Probar:** que en uso normal no sale nunca el cartel: en el menú, cargando una misión, en el mapa (F10), al cambiar
+de vista, al pausar y al apagar y encender el mod con Ctrl+Mayús+F12. Si sale alguna vez sin motivo, mándame
+`LensDOF.log`. Para verlo a propósito: renombra `lensdof.hlsl` un momento y entra en una misión (debe salir «error en
+sus shaders»); devuélvele el nombre y pulsa Ctrl+Mayús+F10.
+
 ## v0.11.0
 
 - **Enfocar un punto elegido y seguirlo** (lo pidió el usuario; hace falta **Camera6DOF v0.35.0 o posterior**). Se apunta

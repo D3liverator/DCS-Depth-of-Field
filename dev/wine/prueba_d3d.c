@@ -8,6 +8,7 @@
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <initguid.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <stdio.h>
@@ -99,7 +100,7 @@ int main(int argc, char **argv) {
 	HWND wnd = CreateWindowA("prueba", "prueba", WS_OVERLAPPEDWINDOW, 0, 0, W, H, NULL, NULL, wc.hInstance, NULL);
 	DXGI_SWAP_CHAIN_DESC sd; memset(&sd, 0, sizeof(sd));
 	sd.BufferCount = 1; sd.BufferDesc.Width = W; sd.BufferDesc.Height = H; sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-	sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.OutputWindow = wnd; sd.SampleDesc.Count = 1; sd.Windowed = TRUE;
+	sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.OutputWindow = wnd; sd.SampleDesc.Count = 1; sd.Windowed = TRUE; sd.SwapEffect = DXGI_SWAP_EFFECT_SEQUENTIAL;
 	ID3D11Device *dev; ID3D11DeviceContext *c; IDXGISwapChain *sc;
 	D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
 	if (FAILED(D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &fl, 1, D3D11_SDK_VERSION, &sd, &sc, &dev, NULL, &c))) {
@@ -131,6 +132,7 @@ int main(int argc, char **argv) {
 	ID3D11Texture3D *lut; ID3D11ShaderResourceView *lutSrv;
 	ID3D11Device_CreateTexture3D(dev, &t3, NULL, &lut); ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)lut, NULL, &lutSrv);
 	int sinLut = getenv("LENSDOF_SIN_LUT") != NULL;
+	int sinTono = getenv("LENSDOF_SIN_TONO") != NULL;	/* un tone mapping que LensDOF no reconoce (como tras cambiar DCS) */
 	D3D11_TEXTURE2D_DESC tb; memset(&tb, 0, sizeof(tb));
 	tb.Width = (W + 3) / 4; tb.Height = (H + 3) / 4; tb.MipLevels = 1; tb.ArraySize = 1; tb.SampleDesc.Count = 1;
 	tb.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; tb.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -268,15 +270,24 @@ int main(int argc, char **argv) {
 		ID3D11DeviceContext_OMSetRenderTargets(c, 1, &ldrRtv, NULL);
 		ID3D11DeviceContext_PSSetShader(c, psTm, NULL, 0);
 		ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &hdrSrv);
-		if (sinLut) ID3D11DeviceContext_PSSetShaderResources(c, 2, 1, &bloomSrv);	/* Color Grading desactivado: sin LUT, con bloom */
+		if (sinTono) { }
+		else if (sinLut) ID3D11DeviceContext_PSSetShaderResources(c, 2, 1, &bloomSrv);	/* Color Grading desactivado: sin LUT, con bloom */
 		else ID3D11DeviceContext_PSSetShaderResources(c, 4, 1, &lutSrv);
 		ID3D11DeviceContext_PSSetConstantBuffers(c, 7, 1, &viewCb);
 		ID3D11DeviceContext_Draw(c, 3, 0);
 		ID3D11ShaderResourceView *nul[5] = { 0 };
 		ID3D11DeviceContext_PSSetShaderResources(c, 0, 5, nul);
+		if (getenv("LENSDOF_PRUEBA_BB")) {	/* la imagen final va a la pantalla, como en DCS */
+			ID3D11Texture2D *bb = NULL; IDXGISwapChain_GetBuffer(sc, 0, &IID_ID3D11Texture2D, (void **)&bb);
+			ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)bb, (ID3D11Resource *)ldr); ID3D11Texture2D_Release(bb);
+		}
 		IDXGISwapChain_Present(sc, 0, 0);
 		Sleep(15);
 	}
+	if (getenv("LENSDOF_PRUEBA_BB")) {	/* lo que se presenta (el aviso de que no funciona se dibuja ahi) */
+		ID3D11Texture2D *bb = NULL; IDXGISwapChain_GetBuffer(sc, 0, &IID_ID3D11Texture2D, (void **)&bb);
+		ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)stg, (ID3D11Resource *)bb);
+	} else
 	ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)stg, (ID3D11Resource *)ldr);
 	D3D11_MAPPED_SUBRESOURCE m;
 	if (FAILED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)stg, 0, D3D11_MAP_READ, 0, &m))) { printf("ERROR al leer la imagen\n"); return 1; }

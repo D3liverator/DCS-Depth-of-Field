@@ -108,6 +108,14 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   destellos, composición). En Wine los tiempos no valen (dibuja por software). `debug = 5` (v0.10.12) es la prueba de coste:
   cada 10 s el desenfoque se calcula entero, sin el fondo, sin el primer plano o sin ninguno (`g_bench` → `pDebug` 5-7) y
   el registro lo dice.
+- Aviso de que no funciona (v0.11.1, `warn`): `healthTick` (en `onPresent`) mira cada 2 s (`HEALTH_MS`) con contadores
+  propios (`g_hTone`, `g_hRuns`, `g_hNoDepth`…, que no se ponen a cero) si hay fotogramas con escena (`g_sceneFrame`:
+  `onSetTargets` vio RGBA16F + D32_S8 de pantalla completa; en los menús no los hay) y LensDOF no se aplica: sin tone
+  mapping, sin profundidad, sin vista o shaders rotos. A la tercera vez seguida, línea `AVISO:` en el registro y cartel
+  15 s (una vez por episodio). `healthDraw` lo dibuja al presentar, sobre el búfer de la pantalla, con texto de GDI
+  (`healthText`) y dos shaders mínimos dentro del .c (`HEALTH_HLSL`): no puede depender de `PS_Composite`. Prueba en
+  Wine: `LENSDOF_SIN_TONO` + `LENSDOF_PRUEBA_BB` (lee lo presentado) + `LENSDOF_PRUEBA_SALUD` (ms de la ventana). Sin
+  comprobar en DCS si el mapa F10 u otra vista dan un aviso falso: preguntar al usuario.
 - Autofoco estable (v0.7, `CS_Focus`): además del mejor candidato busca el que ya estaba enfocado (a menos del 8 % del
   alto de su punto y con distancia parecida); el nuevo solo gana tras `focus_switch` s seguidos y, si el enfocado se
   pierde, se mantiene su distancia `focus_hold` s (cbuffer `pFocusHold`, `pFocusSwitch`). Prueba en Wine con el avión

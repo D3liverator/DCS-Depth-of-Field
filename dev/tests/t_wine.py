@@ -36,7 +36,9 @@ except ImportError:
     sys.exit(0)
 
 T = tempfile.mkdtemp(prefix='lensdof_wine_')
-ENV = dict(os.environ, WINEDEBUG='-all', WINEDLLOVERRIDES='d3dcompiler_47=n')
+# entorno minimo: con el de algunas sesiones (muchas variables) wineserver 9.0 se cae al arrancar ('free(): invalid pointer')
+ENV = dict({k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'WINEPREFIX', 'USER') if k in os.environ},
+           WINEDEBUG='-all', WINEDLLOVERRIDES='d3dcompiler_47=n')
 
 
 def winpath(p):
@@ -186,6 +188,20 @@ try:
     _, lgq = dibujar('punto', 2, entorno={'LENSDOF_PRUEBA_PUNTO': '1'}, strength=100, max_radius=5, **sinfx)
     mq = re.findall(r'punto del centro: ([\d.]+) m', lgq)
     ok(len(mq) == 1 and abs(float(mq[0]) - 30) < 1.5, 'punto del centro: una lectura, a la distancia del avion (%s)' % (mq or lgq[-200:]))
+
+    # aviso de que no funciona (v0.11.1): con un tone mapping que no reconoce, el registro lo dice y sale un cartel
+    # rojo arriba en el centro de lo que se presenta; con el de siempre, o con warn = 0, no hay cartel
+    es = {'LENSDOF_PRUEBA_BB': '1', 'LENSDOF_PRUEBA_SALUD': '500', 'LENSDOF_PRUEBA_W': '640', 'LENSDOF_PRUEBA_H': '360'}
+    est = dict(es, LENSDOF_SIN_TONO='1')
+    def cartel(im):
+        return None if im is None else int(((im[10:70, 60:580, 0] > 150) & (im[10:70, 60:580, 1] < 80) & (im[10:70, 60:580, 2] < 80)).sum())
+    a1, lga = dibujar('salud', 5, entorno=est, strength=100, max_radius=5, **sinfx)
+    ok(lga.count('AVISO: LensDOF no esta funcionando: no reconoce el dibujo de DCS') == 1, 'aviso de que no funciona: una vez en el registro')
+    ok(cartel(a1) is not None and cartel(a1) > 8000, 'aviso de que no funciona: cartel en pantalla (%s puntos rojos)' % cartel(a1))
+    a2, lgb = dibujar('salud_bien', 5, entorno=es, strength=100, max_radius=5, **sinfx)
+    ok('AVISO' not in lgb and cartel(a2) == 0, 'funcionando no hay aviso (%s puntos rojos)' % cartel(a2))
+    a3, lgc = dibujar('salud_sin', 5, entorno=est, strength=100, max_radius=5, warn=0, **sinfx)
+    ok('AVISO' in lgc and cartel(a3) == 0, 'con warn = 0 solo lo dice el registro (%s puntos rojos)' % cartel(a3))
 
     # luces puntuales desenfocadas (v0.8): con bokeh_sprites cada una se dibuja con el disco de la lente. Escena de 40 luces
     # sobre fondo oscuro; con el Trioplan el borde del disco es mas claro que su centro (aro) y la luz total se conserva

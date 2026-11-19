@@ -11,7 +11,7 @@ MH="$AQUI/minhook"
 x86_64-w64-mingw32-gcc -O2 -s -shared -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
     -I"$MH/include" -o "$DST/lensdof.dll" "$AQUI/lensdof.c" \
     "$MH/src/hook.c" "$MH/src/buffer.c" "$MH/src/trampoline.c" "$MH/src/hde/hde64.c" \
-    -static -static-libgcc -ld3d11 -ldxgi -luser32 -lkernel32 -Wl,--kill-at
+    -static -static-libgcc -ld3d11 -ldxgi -luser32 -lgdi32 -lkernel32 -Wl,--kill-at
 sh "$AQUI/check_hlsl.sh"
 echo "compilado: $DST/lensdof.dll"
 # sello de las fuentes con las que se compilo la DLL (dev/tests/t_paquete.py comprueba que esta al dia)
