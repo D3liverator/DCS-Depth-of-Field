@@ -189,6 +189,11 @@ try:
     mq = re.findall(r'punto del centro: ([\d.]+) m', lgq)
     ok(len(mq) == 1 and abs(float(mq[0]) - 30) < 1.5, 'punto del centro: una lectura, a la distancia del avion (%s)' % (mq or lgq[-200:]))
 
+    # v0.11.2: un 'nan' en LensDOF.cfg se ignora (queda el valor de seguridad) y la imagen sale como siempre
+    nn, lgn = dibujar('cfgnan', 2, strength='nan', max_radius=5, **sinfx)
+    ok("'strength' no es un numero valido" in lgn, 'nan en LensDOF.cfg: el registro lo dice y se ignora')
+    ok(nn is not None and np.isfinite(nn).all() and nn.max() > 50, 'nan en LensDOF.cfg: la imagen sale bien')
+
     # aviso de que no funciona (v0.11.1): con un tone mapping que no reconoce, el registro lo dice y sale un cartel
     # rojo arriba en el centro de lo que se presenta; con el de siempre, o con warn = 0, no hay cartel
     es = {'LENSDOF_PRUEBA_BB': '1', 'LENSDOF_PRUEBA_SALUD': '500', 'LENSDOF_PRUEBA_W': '640', 'LENSDOF_PRUEBA_H': '360'}

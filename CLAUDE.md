@@ -171,6 +171,12 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   acentos ni ñ** (ASCII). Todo lo que toque APIs de DCS va en `pcall`; un fallo del mod nunca debe romper DCS.
 - Comprobar sintaxis: Lua con `texluac -p archivo.lua` (o `luac -p`); Python con `python3 -m py_compile`. `dev/release.sh`
   lo hace.
+- Revisión de la v0.11.2: las teclas solo con la ventana de este proceso activa (`g_fg`); los veredictos de las vistas
+  (`viewVerdict`, por dirección de memoria) se olvidan cada segundo; `clampf` deja un NaN en el mínimo y `numOk` rechaza
+  NaN / infinito en los .cfg y en `LensDOF.set`; `CS_Down` descarta los puntos NaN / infinitos de la imagen; si falla
+  la creación de recursos en `runLens` se reintenta cada 2 s (`retryAt`). Pendiente, sin hacer (decidirlo con el
+  usuario): caché en disco de los shaders compilados (hoy 2,3-2,5 s de parada en el primer fotograma de cada sesión) y
+  reconocer el tone mapping por su PS para no examinar todos los `Draw(3|4)` de cada fotograma.
 - **C de la DLL**: nada debe bloquear ni romper el dibujo de DCS. Cualquier fallo apaga el efecto y lo apunta en el
   registro; el estado de D3D se deja exactamente como estaba. Los shaders, en ASCII; probarlos con
   `dev/native/check_hlsl.sh` (no es d3dcompiler: evitar construcciones que glslang acepta y FXC no, p. ej. un `int2`

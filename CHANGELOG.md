@@ -3,6 +3,34 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.11.2
+
+Revisión del código (la pidió el usuario): arreglos de fallos y de robustez. No cambia el aspecto del desenfoque.
+
+- **Las teclas, solo con DCS en primer plano.** Ctrl+Mayús+F5 a F12 actuaban aunque se pulsaran en otro programa (el
+  navegador, OBS) y, con dos instancias de DCS, en las dos a la vez. Ahora cada DCS solo las atiende cuando su ventana
+  es la activa, como ya decía el LEEME. Touch Portal y Camera6DOF no cambian.
+- **El mod podía quedarse sin efecto tras cambiar opciones gráficas o de misión.** Para saber cuál es la profundidad de
+  la escena recordaba cada vista de DCS por su dirección de memoria y solo lo olvidaba al cambiar la resolución; si DCS
+  liberaba una vista y creaba otra en la misma dirección, se quedaba con el dato viejo y dejaba de aplicarse hasta
+  reiniciar DCS. Ahora lo olvida cada segundo.
+- **Puntos «rotos» de la imagen de DCS.** Un punto que no es un número (NaN o infinito, que DCS da a veces) se repartía
+  por todo su disco de desenfoque y dejaba una mancha nítida del tamaño del disco. Ahora se descarta antes de desenfocar,
+  y tampoco altera el umbral de los destellos.
+- **Valores no válidos.** Un `nan` en `LensDOF.cfg` o en los perfiles, o un valor que no es un número desde Lua
+  (`LensDOF.set`), se ignora y lo dice el registro; antes podía llegar a los shaders. Los perfiles limitan ahora todas
+  sus claves (faltaban las de la v0.8 en adelante).
+- **Sin memoria de vídeo u otro fallo al crear recursos:** se reintenta cada 2 s en vez de en cada fotograma (llenaba el
+  registro y daba tirones), y un fallo a medias al crear los recursos fijos ya no deja el mod a medio montar.
+- El registro decía mal el diafragma al cambiar de lente con transición («Kase Reflex 200 a f/1.5»): ahora dice el de
+  la lente nueva.
+- El cartel de «no está funcionando» ya no aparece en la lista de dibujos vistos del registro.
+
+**Reinstalar:** el mod entero con OvGME (cambian `lensdof.dll` y `lensdof.hlsl`). Tus `.cfg` valen.
+
+**Probar:** las teclas con DCS en primer plano (siguen igual) y que ya no hacen nada pulsadas en otra ventana ni en la
+otra instancia; cambiar el MSAA o la resolución en las opciones de DCS y volver a una misión (el efecto debe seguir).
+
 ## v0.11.1
 
 - **Aviso en pantalla si el mod deja de funcionar.** El mod depende de reconocer una pasada concreta del dibujo de DCS

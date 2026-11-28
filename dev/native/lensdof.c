@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.11.1"
+#define LENSDOF_VERSION "0.11.2"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -141,7 +141,9 @@ static void cfgDefaults(Config *c) {
 	c->osd = 0; c->transition = 2.0f; c->bokeh_lights = 1.0f; c->focus_hold = 0.6f; c->focus_switch = 0.4f; c->bokeh_sprites = 1; c->history = 0; c->warn = 1;
 }
 
-static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+/* un valor que no es un numero (NaN: un "nan" en el .cfg o 0/0 desde Lua) se queda en el minimo: nunca llega al shader */
+static float clampf(float v, float a, float b) { return !(v == v) ? a : v < a ? a : v > b ? b : v; }
+static int numOk(double v) { return v == v && v > -1.0e30 && v < 1.0e30; }
 
 static void cfgClampFx(Config *c) {
 	c->vignette = clampf(c->vignette, 0.0f, 3.0f); c->ca_lateral = clampf(c->ca_lateral, 0.0f, 5.0f);
@@ -171,6 +173,7 @@ static void cfgLoad(void) {
 			continue;
 		}
 		float v; if (sscanf(eq + 1, " %f", &v) != 1) continue;
+		if (!numOk(v)) { slog("ajustes: '%s' no es un numero valido, se ignora", key); continue; }
 		if (!strcmp(key, "enabled")) c.enabled = v != 0;
 		else if (!strcmp(key, "debug")) c.debug = (int)v;
 		else if (!strcmp(key, "transpose")) c.transpose = v != 0;
@@ -237,6 +240,18 @@ static void profClamp(Profile *p) {
 	p->vignette = clampf(p->vignette, 0.0f, 1.0f); p->ca_lat = clampf(p->ca_lat, 0.0f, 0.02f);
 	p->streak = clampf(p->streak, 0.0f, 5.0f); p->streak_len = clampf(p->streak_len, 0.02f, 1.0f);
 	p->ghosts = clampf(p->ghosts, 0.0f, 5.0f); p->breathing = clampf(p->breathing, -20.0f, 20.0f);
+	/* v0.8 y posteriores (los limites del configurador; antes solo se limitaban algunos al usarlos) */
+	p->rotation = clampf(p->rotation, -360.0f, 360.0f);
+	p->swirl = clampf(p->swirl, 0.0f, 0.9f); p->rim_width = clampf(p->rim_width, 0.02f, 1.0f);
+	p->core_back = clampf(p->core_back, -1.0f, 2.0f); p->core_front = clampf(p->core_front, -1.0f, 2.0f);
+	p->optics = clampf((float)(int)(p->optics + 0.5f), 0.0f, 3.0f); p->coating = clampf((float)(int)(p->coating + 0.5f), 0.0f, 2.0f);
+	p->focal = clampf(p->focal, 5.0f, 2000.0f);
+	p->veil = clampf(p->veil, 0.0f, 3.0f); p->star = clampf(p->star, 0.0f, 3.0f); p->streak_tint = clampf(p->streak_tint, 0.0f, 1.0f);
+	p->obstruction = clampf(p->obstruction, 0.0f, 0.9f); p->fixed = p->fixed > 0.5f ? 1.0f : 0.0f;
+	p->ghost_a_pos = clampf(p->ghost_a_pos, -6.0f, 6.0f); p->ghost_b_pos = clampf(p->ghost_b_pos, -6.0f, 6.0f);
+	p->ghost_a_size = clampf(p->ghost_a_size, 0.0f, 1.0f); p->ghost_b_size = clampf(p->ghost_b_size, 0.0f, 1.0f);
+	p->ghost_a_gain = clampf(p->ghost_a_gain, 0.0f, 5.0f); p->ghost_b_gain = clampf(p->ghost_b_gain, 0.0f, 5.0f);
+	p->ghost_a_tint = clampf(p->ghost_a_tint, 0.0f, 1.0f); p->ghost_b_tint = clampf(p->ghost_b_tint, 0.0f, 1.0f);
 }
 
 /* LensDOF_perfiles.cfg: secciones [Nombre] con clave = valor */
@@ -261,6 +276,7 @@ static void profLoad(void) {
 			*eq = 0;
 			char key[64]; float v;
 			if (sscanf(b, " %63s", key) != 1 || sscanf(eq + 1, " %f", &v) != 1) continue;
+			if (!numOk(v)) { slog("perfiles: '%s' de [%s] no es un numero valido, se ignora", key, cur->name); continue; }
 			if (!strcmp(key, "fopen")) cur->fopen = v;
 			else if (!strcmp(key, "blades")) cur->blades = v;
 			else if (!strcmp(key, "rotation")) cur->rotation = v;
@@ -661,7 +677,7 @@ static void osdLens(void) {
 
 static void logLens(const char *why) {
 	const Profile *p = &g_prof[g_curProf];
-	slog("%s: perfil '%s' (%d/%d) a f/%.1f (plena apertura f/%.1f)", why, p->name, g_curProf + 1, g_nprof, fEff(), p->fopen);
+	slog("%s: perfil '%s' (%d/%d) a f/%.1f (plena apertura f/%.1f)", why, p->name, g_curProf + 1, g_nprof, fEffOf(p), p->fopen);	/* el de esta lente, no el de mitad de una mezcla */
 	Ghost g[MAX_GHOSTS];
 	int n = ghostsOf(p, fEffOf(p), g);
 	if (n > 0) slog("  esquema optico %d, tratamiento %d: %d fantasmas; el mas brillante en %.2f x la posicion de la luz, radio %.3f del ancho",
@@ -957,8 +973,16 @@ static int buildSized(UINT w, UINT h, DXGI_FORMAT hdrFmt) {
 	return 1;
 }
 
+static int g_fixedOk;
+static int buildFixed1(void);
 static int buildFixed(void) {
-	if (g_params) return 1;
+	if (g_fixedOk) return 1;
+	if (g_params) return 0;		/* ya se intento y algo fallo: no se repite a medias */
+	g_fixedOk = buildFixed1();
+	if (!g_fixedOk) slog("recursos fijos: error al crearlos; efecto desactivado");
+	return g_fixedOk;
+}
+static int buildFixed1(void) {
 	D3D11_BUFFER_DESC bd; memset(&bd, 0, sizeof(bd));
 	bd.ByteWidth = 272; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	if (FAILED(ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_params))) return 0;
@@ -1254,6 +1278,10 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	if (view) { D3D11_BUFFER_DESC bd; ID3D11Buffer_GetDesc(view, &bd); if (bd.ByteWidth < 1616) SAFE_RELEASE(view); }
 	if (!view) { InterlockedIncrement(&g_skipNoView); InterlockedIncrement(&g_hNoView); SAFE_RELEASE(hdr); return; }
 
+	/* si algo no se pudo crear (sin memoria de video, formato raro...), no se reintenta en cada fotograma: cada 2 s */
+	static ULONGLONG retryAt;
+	ULONGLONG tick = GetTickCount64();
+	if (tick < retryAt) { InterlockedIncrement(&g_skipErr); InterlockedIncrement(&g_hErr); SAFE_RELEASE(view); SAFE_RELEASE(hdr); return; }
 	UINT ms = hd.SampleDesc.Count;
 	int ok = buildFixed();
 	if (ok && (g_shMs != ms || g_shTranspose != g_cfg.transpose)) ok = !g_shBroken && buildShaders(ms);
@@ -1261,7 +1289,7 @@ static void runLens(ID3D11DeviceContext *c, ID3D11ShaderResourceView *hdrSrv) {
 	if (ok) ok = buildDepthSrv();
 	if (ok) { D3D11_SHADER_RESOURCE_VIEW_DESC sv; ID3D11ShaderResourceView_GetDesc(hdrSrv, &sv);
 	          ok = buildHdrRtv(hdr, isHdrFmt(sv.Format) && sv.Format != DXGI_FORMAT_R16G16B16A16_TYPELESS ? sv.Format : DXGI_FORMAT_R16G16B16A16_FLOAT, ms); }
-	if (!ok) { InterlockedIncrement(&g_skipErr); InterlockedIncrement(&g_hErr); SAFE_RELEASE(view); SAFE_RELEASE(hdr); return; }
+	if (!ok) { retryAt = tick + 2000; InterlockedIncrement(&g_skipErr); InterlockedIncrement(&g_hErr); SAFE_RELEASE(view); SAFE_RELEASE(hdr); return; }
 
 	/* parametros */
 	LARGE_INTEGER now; QueryPerformanceCounter(&now);
@@ -1686,8 +1714,9 @@ static void STDMETHODCALLTYPE h_OMSetRTUAV(ID3D11DeviceContext *c, UINT n, ID3D1
 }
 
 static int g_keys[8];
+static int g_fg;	/* 1 = la ventana activa es de este proceso (se mira una vez por fotograma) */
 static int keyEdge(int i, int vk) {
-	int down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000) && (GetAsyncKeyState(vk) & 0x8000);
+	int down = g_fg && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000) && (GetAsyncKeyState(vk) & 0x8000);
 	int e = down && !g_keys[i]; g_keys[i] = down; return e;
 }
 static ULONGLONG g_lastStat;
@@ -1880,10 +1909,19 @@ static void onPresent(IDXGISwapChain *sc) {
 		}
 	}
 	LONG nf = InterlockedIncrement(&g_frames);
+	/* los veredictos de las vistas se olvidan cada segundo: van por direccion de memoria, y si DCS libera una vista y
+	   crea otra en la misma direccion (al cambiar opciones graficas o de mision) el veredicto viejo no vale */
+	{ static ULONGLONG vcT; ULONGLONG t = GetTickCount64(); if (t - vcT >= 1000) { vcT = t; memset(g_vcKey, 0, sizeof(g_vcKey)); } }
 	g_ranThisFrame = 0;
 	g_lutPrevFrame = g_lutThisFrame; g_lutThisFrame = 0;
 	if (g_imm) { pollQueries(); readbackPoll(); }
 
+	{	/* las teclas, solo con este DCS en primer plano: GetAsyncKeyState las ve aunque se pulsen en otro programa
+		   (o en la otra instancia de DCS) */
+		HWND fw = GetForegroundWindow(); DWORD pid = 0;
+		if (fw) GetWindowThreadProcessId(fw, &pid);
+		g_fg = pid == GetCurrentProcessId();
+	}
 	if (keyEdge(0, VK_F10)) {
 		slog("Ctrl+Mayus+F10: recargar ajustes y shaders");
 		EnterCriticalSection(&g_cs); cfgLoad(); profLoad(); memset(g_anim, 0, sizeof(g_anim)); g_profFrom = -1; logLens("lente"); LeaveCriticalSection(&g_cs);
@@ -1909,7 +1947,7 @@ static void onPresent(IDXGISwapChain *sc) {
 
 	ULONGLONG now = GetTickCount64();
 	healthTick(now);
-	if (g_hWhy && g_hShown && g_cfg.warn && now < g_hShowUntil) healthDraw(sc);
+	if (g_hWhy && g_hShown && g_cfg.warn && now < g_hShowUntil) { g_inside = 1; healthDraw(sc); g_inside = 0; }	/* su dibujo no se analiza */
 	if (!g_lastStat) g_lastStat = now;
 	if (now - g_lastStat >= 10000) {
 		LONG f = nf - g_lastFrames; if (f <= 0) f = 1;
@@ -2116,6 +2154,7 @@ static int l_set(lua_State *L) {
 	const char *k = argStr(L, 1);
 	if (!k) { LA.pushboolean(L, 0); return 1; }
 	float secs = LA.type(L, 3) == LUA_TNUMBER ? (float)LA.tonumber(L, 3) : 0.0f;
+	if (!numOk(secs)) secs = 0.0f;
 	int known;
 	double v = 0;
 	EnterCriticalSection(&g_cs);
@@ -2126,7 +2165,7 @@ static int l_set(lua_State *L) {
 		if (known) { profileTo(i, secs); logLens("Lua"); }
 	} else {
 		v = LA.type(L, 2) == LUA_TBOOLEAN ? (LA.toboolean(L, 2) ? 1.0 : 0.0) : LA.tonumber(L, 2);
-		known = setKey(k, v, secs);
+		known = numOk(v) && setKey(k, v, secs);		/* un NaN o un infinito no se aceptan */
 	}
 	LeaveCriticalSection(&g_cs);
 	if (known) slog("Lua: %s = %g%s", k, v, secs > 0.01f ? " (con transicion)" : ""); else slog("Lua: ajuste desconocido '%s'", k);

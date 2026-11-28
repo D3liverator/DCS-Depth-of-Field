@@ -350,7 +350,7 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 	InterlockedMin(gsDmin, asuint(dr));
 	InterlockedMax(gsDmax, asuint(dr));
 	// luminancia de la imagen (media geometrica): el umbral de los destellos va en proporcion a ella
-	gsLum[gi] = log(max(lumOf(tColor.Load(int3(int2(uvR * pSize), 0)).rgb), 1.0e-4));
+	gsLum[gi] = log(clamp(lumOf(tColor.Load(int3(int2(uvR * pSize), 0)).rgb), 1.0e-4, 1.0e4));
 
 	// busqueda de modelos (aviones...) en la zona central: 4 puntos por hilo
 	int2 c = int2(pSize * 0.5);
@@ -481,7 +481,10 @@ void CS_Down(uint3 id : SV_DispatchThreadID)
 	float cmin = 1.0e9;
 	[unroll] for (int j = 0; j < 4; ++j) {
 		int2 p = min(p0 + int2(j & 1, j >> 1), int2(pSize) - 1);
-		col += tColor.Load(int3(p, 0)).rgb;
+		float3 c1 = tColor.Load(int3(p, 0)).rgb;
+		// un punto que no es un numero (NaN o infinito en la imagen de DCS) se repartiria por todo su disco: fuera
+		if (any(isnan(c1)) || any(isinf(c1))) c1 = 0.0;
+		col += c1;
 		// el CoC del bloque es el de lo mas cercano (lo de delante manda en los bordes)
 		cmin = min(cmin, cocAt(distAt(p), float2(p) + 0.5, st.x, st.z, maxR));
 	}

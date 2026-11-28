@@ -81,6 +81,12 @@ ok(math.abs(LensDOF.aperture(0) - 5.6) < 1e-3, 'diafragma fijo: fnumber = 11 no 
 LensDOF.set('fnumber', 0)
 ok(LensDOF.profile('Dream Lens 50') == 'Dream Lens 50' and math.abs(LensDOF.aperture(0) - 0.95) < 1e-3, 'Dream Lens 50 a f/0.95')
 LensDOF.profile('Moderno')
+-- v0.11.2: un valor que no es un numero (0/0, infinito) no se acepta y no cambia el ajuste
+LensDOF.set('strength', 2); LensDOF.set('samples', 48)
+ok(LensDOF.set('strength', 0/0) == false and LensDOF.info().strength == 2, 'set con NaN: se rechaza')
+ok(LensDOF.set('samples', 0/0) == false and LensDOF.info().samples == 48, 'set de un entero con NaN: se rechaza')
+ok(LensDOF.set('strength', math.huge) == false and LensDOF.info().strength == 2, 'set con infinito: se rechaza')
+ok(LensDOF.set('strength', 1, 0/0) == true and LensDOF.info().strength == 1, 'transicion con NaN: al momento')
 local m2 = require('lensdof')
 ok(m2 == LensDOF, 'segundo require: misma tabla')
 print('fin ' .. fallos .. ' fallos')
