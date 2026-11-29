@@ -177,6 +177,13 @@ El usuario (Arsen) habla en español: respuestas, textos del mod, LEEME y commit
   la creación de recursos en `runLens` se reintenta cada 2 s (`retryAt`). Pendiente, sin hacer (decidirlo con el
   usuario): caché en disco de los shaders compilados (hoy 2,3-2,5 s de parada en el primer fotograma de cada sesión) y
   reconocer el tone mapping por su PS para no examinar todos los `Draw(3|4)` de cada fotograma.
+- v0.11.3 (análisis externo del paquete, hecho por el usuario con otra herramienta: acertó en el configurador y falló
+  casi todo lo de la DLL —no ve las cadenas UTF-16 ni los límites de `profClamp` / `cfgLoad`—; contrastar siempre con
+  el código): el configurador pide confirmación al descargar un archivo que no se abrió (`S.abierto`), lee BOM / CR /
+  ANSI, coma decimal (`num`; en la DLL `numRead`, y `skipBom`), descripciones de varias líneas (`profDesc`,
+  `profSetDesc`), 32 perfiles; `ca` admite negativos en la DLL (antes 0..0,5: el Trioplan lo perdía); la zona del
+  autofoco tiene la proporción de la imagen. Sin hacer, por ser de rendimiento (el usuario lo dejó aparcado): la
+  aberración lateral llama tres veces a `dofAt` y `CS_SunReduce` va en un solo grupo.
 - **C de la DLL**: nada debe bloquear ni romper el dibujo de DCS. Cualquier fallo apaga el efecto y lo apunta en el
   registro; el estado de D3D se deja exactamente como estaba. Los shaders, en ASCII; probarlos con
   `dev/native/check_hlsl.sh` (no es d3dcompiler: evitar construcciones que glslang acepta y FXC no, p. ej. un `int2`

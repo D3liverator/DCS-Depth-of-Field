@@ -33,7 +33,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define LENSDOF_VERSION "0.11.2"
+#define LENSDOF_VERSION "0.11.3"
 
 /* ------------------------------------------------------------------------- */
 /* Registro                                                                    */
@@ -155,13 +155,27 @@ static void cfgClampFx(Config *c) {
 	c->osd = c->osd != 0;
 }
 
+/* un numero de un .cfg: admite la coma decimal (0,6 = 0.6; el LEEME escribe asi las cantidades y antes se leia 0) */
+static int numRead(const char *t, float *v) {
+	char b[64]; int n = 0;
+	for (; *t && n < 63; ++t) b[n++] = (*t == ',') ? '.' : *t;
+	b[n] = 0;
+	return sscanf(b, " %f", v) == 1;
+}
+/* la marca de UTF-8 (BOM) que deja algun editor al principio del archivo */
+static void skipBom(char *line) {
+	if ((unsigned char)line[0] == 0xEF && (unsigned char)line[1] == 0xBB && (unsigned char)line[2] == 0xBF) memmove(line, line + 3, strlen(line + 3) + 1);
+}
+
 static void cfgLoad(void) {
 	Config c; cfgDefaults(&c);
 	wchar_t p[MAX_PATH]; swprintf(p, MAX_PATH, L"%ls\\LensDOF.cfg", g_dir);
 	FILE *f = _wfopen(p, L"r");
 	if (!f) { slog("ajustes: no se encuentra LensDOF.cfg, valores de seguridad"); g_cfg = c; return; }
 	char line[256];
+	int first = 1;
 	while (fgets(line, sizeof(line), f)) {
+		if (first) { skipBom(line); first = 0; }
 		char *s = strpbrk(line, ";#"); if (s) *s = 0;
 		char *eq = strchr(line, '='); if (!eq) continue;
 		*eq = 0;
@@ -172,7 +186,7 @@ static void cfgLoad(void) {
 			snprintf(g_profWant, sizeof(g_profWant), "%s", a);
 			continue;
 		}
-		float v; if (sscanf(eq + 1, " %f", &v) != 1) continue;
+		float v; if (!numRead(eq + 1, &v)) continue;
 		if (!numOk(v)) { slog("ajustes: '%s' no es un numero valido, se ignora", key); continue; }
 		if (!strcmp(key, "enabled")) c.enabled = v != 0;
 		else if (!strcmp(key, "debug")) c.debug = (int)v;
@@ -236,7 +250,7 @@ static void profClamp(Profile *p) {
 	p->squeeze = clampf(p->squeeze, 0.25f, 4.0f);
 	p->rim_front = clampf(p->rim_front, 0.0f, 4.0f); p->rim_back = clampf(p->rim_back, 0.0f, 4.0f);
 	p->cateye = clampf(p->cateye, 0.0f, 0.9f); p->field = clampf(p->field, -2.0f, 2.0f);
-	p->ca = clampf(p->ca, 0.0f, 0.5f); p->highlight = clampf(p->highlight, 0.0f, 10.0f); p->glow = clampf(p->glow, 0.0f, 1.0f);
+	p->ca = clampf(p->ca, -0.5f, 0.5f);	/* negativo = borde calido detras (tripletes); hasta la v0.11.2 se quedaba en 0 */ p->highlight = clampf(p->highlight, 0.0f, 10.0f); p->glow = clampf(p->glow, 0.0f, 1.0f);
 	p->vignette = clampf(p->vignette, 0.0f, 1.0f); p->ca_lat = clampf(p->ca_lat, 0.0f, 0.02f);
 	p->streak = clampf(p->streak, 0.0f, 5.0f); p->streak_len = clampf(p->streak_len, 0.02f, 1.0f);
 	p->ghosts = clampf(p->ghosts, 0.0f, 5.0f); p->breathing = clampf(p->breathing, -20.0f, 20.0f);
@@ -262,7 +276,9 @@ static void profLoad(void) {
 	if (f) {
 		char line[256];
 		Profile *cur = NULL;
+		int first = 1;
 		while (fgets(line, sizeof(line), f)) {
+			if (first) { skipBom(line); first = 0; }
 			char *s = strpbrk(line, ";#"); if (s) *s = 0;
 			char *b = line; while (*b == ' ' || *b == '\t') b++;
 			if (*b == '[') {
@@ -275,7 +291,7 @@ static void profLoad(void) {
 			char *eq = strchr(b, '='); if (!eq || !cur) continue;
 			*eq = 0;
 			char key[64]; float v;
-			if (sscanf(b, " %63s", key) != 1 || sscanf(eq + 1, " %f", &v) != 1) continue;
+			if (sscanf(b, " %63s", key) != 1 || !numRead(eq + 1, &v)) continue;
 			if (!numOk(v)) { slog("perfiles: '%s' de [%s] no es un numero valido, se ignora", key, cur->name); continue; }
 			if (!strcmp(key, "fopen")) cur->fopen = v;
 			else if (!strcmp(key, "blades")) cur->blades = v;

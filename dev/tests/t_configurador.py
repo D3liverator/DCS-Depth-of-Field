@@ -91,6 +91,20 @@ out.params = D.casos.map(([n, f]) => {
   const L = N.lensParams(d, f);
   return [L, D.pts.map(q => N.shapeR(q[0], q[1], q[2], q[3], L)), N.ghostsOf(L).map(g => [g.k, g.radius, g.clipK, g.clipR])];
 });
+// v0.11.3: BOM y fines de linea, descripciones de varias lineas, claves repetidas
+out.bomCfg = N.writeCfg('\uFEFF' + cfg, Object.assign(N.parseCfg('\uFEFF' + cfg), { enabled: '0' }));
+out.bomPerf = N.parseProfiles('\uFEFF' + perf).list.length;
+out.crPerf = N.parseProfiles(perf.replace(/\r\n/g, '\r')).list.length;
+const P4 = N.parseProfiles(perf), pen = P4.list.find(p => p.name === 'Pentacon 135');
+out.descPen = N.profDesc(pen);
+N.profSetDesc(pen, out.descPen);                       // sin cambios: no toca nada
+out.descIgual = N.writeProfiles(P4) === perf;
+N.profSetDesc(pen, 'Uno; dos # tres. ' + 'palabra '.repeat(40));
+out.descLineas = pen.lines.filter(l => !l.k && /^;/.test(l.text || '')).map(l => l.text);
+out.descVuelta = N.profDesc(pen);
+const P5 = N.parseProfiles('[A]\r\nfopen = 2\r\nblades = 5\r\nfopen = 4\r\n');
+N.profSet(P5.list[0], 'fopen', '2.8');
+out.dup = N.writeProfiles(P5);
 out.fmt = [N.fmt(2.80000001, 0.1), N.fmt(0.0005, 0.0001), N.fmt(64, 8), N.fmt(-0.0, 0.1), N.fmt(1, 0.05)];
 console.log(JSON.stringify(out));
 """
@@ -101,6 +115,14 @@ console.log(JSON.stringify(out));
         ok(False, 'node: ' + r.stderr[-500:])
     else:
         o = json.loads(r.stdout)
+        ok(o['bomCfg'].count('enabled') == open(os.path.join(LENS, 'LensDOF.cfg')).read().count('enabled')
+           and re.search(r'(?m)^enabled\s*=\s*0', o['bomCfg']), 'LensDOF.cfg con BOM: la primera clave se cambia en su sitio, no se repite al final')
+        ok(o['bomPerf'] == len(prof) and o['crPerf'] == len(prof), 'perfiles con BOM o con fines de linea CR: no se pierde ninguno (%d, %d)' % (o['bomPerf'], o['crPerf']))
+        ok('fondo cremoso' in o['descPen'] and 'circulo grande' in o['descPen'], 'descripcion de dos lineas: se lee entera')
+        ok(o['descIgual'], 'descripcion sin cambios: el archivo queda igual')
+        ok(len(o['descLineas']) >= 3 and all(len(l) <= 118 for l in o['descLineas']) and 'Uno; dos # tres.' in o['descLineas'][0]
+           and o['descVuelta'].startswith('Uno; dos # tres. palabra'), 'descripcion larga: en varias lineas, con su ; y sin lineas huerfanas (%d)' % len(o['descLineas']))
+        ok(o['dup'].count('2.8') == 2 and '= 4' not in o['dup'] and '= 2\r' not in o['dup'], 'clave repetida en un perfil: se cambian todas')
         ok(o['cfgIgual'], 'LensDOF.cfg del paquete: leer y escribir no cambia nada')
         ok(o['perfIgual'], 'LensDOF_perfiles.cfg del paquete: leer y escribir no cambia nada')
         c = o['cfgCambio']
@@ -150,6 +172,8 @@ else:
         if br:
             errores = []
             pg = br.new_page(accept_downloads=True)
+            dialogos = []
+            pg.on('dialog', lambda d: (dialogos.append(d.message), d.accept()))
             pg.on('pageerror', lambda e: errores.append(str(e)))
             pg.on('console', lambda m: errores.append(m.text) if m.type == 'error' else None)
             pg.goto('file://' + HTML)
@@ -158,13 +182,23 @@ else:
             pg.dispatch_event('.row[data-k=fnumber] input[type=number]', 'change')
             ok(pg.locator('.row[data-k=fnumber].changed').count() == 1 and pg.is_visible('#dotAj'), 'el cambio queda marcado')
             pg.select_option('.row[data-k=profile] select', 'Trioplan 100')
+            # v0.11.3: caja vacia o texto que no es un numero no cambia el valor; la coma decimal vale
+            pg.fill('.row[data-k=strength] input[type=number]', '')
+            pg.dispatch_event('.row[data-k=strength] input[type=number]', 'change')
+            ok(pg.input_value('.row[data-k=strength] input[type=number]') == '1.0' and pg.locator('.row[data-k=strength].changed').count() == 0,
+               'caja vacia: el valor no cambia')
             with pg.expect_download() as d:
                 pg.click('#btnDescargar')
+            ok(len(dialogos) == 1 and 'No has abierto tu LensDOF.cfg' in dialogos[0], 'descargar sin haber abierto el archivo: pide confirmacion')
             txt = open(d.value.path(), newline='').read()
             ok(d.value.suggested_filename == 'LensDOF.cfg' and re.search(r'(?m)^fnumber\s*=\s*2\.8', txt)
                and re.search(r'(?m)^profile\s*=\s*Trioplan 100', txt), 'descarga LensDOF.cfg con los cambios')
             pg.click('#tabPf')
             ok(pg.locator('#plist button').count() >= 5, 'pestaña Perfiles con la lista')
+            pg.click('#plist button:has-text("Supertele 600")')
+            ok(pg.input_value('.row[data-k=focal] input[type=range]') == '600', 'Supertele 600: la focal de 600 cabe en el control')
+            pg.click('#plist button:has-text("Trioplan 100")')
+            ok(pg.input_value('.row[data-k=ca] input[type=range]') == '-0.06', 'Trioplan: ca negativo en el control')
             pg.click('#plist button:has-text("Helios 44-2")')
             pg.fill('.row[data-k=cateye] input[type=number]', '0.8')
             pg.dispatch_event('.row[data-k=cateye] input[type=number]', 'change')
@@ -178,6 +212,7 @@ else:
             ok(lit > 20, 'vista previa dibujada (brillo medio %.0f)' % lit)
             with pg.expect_download() as d:
                 pg.click('#btnDescargar')
+            ok(len(dialogos) == 2 and 'LensDOF_perfiles.cfg' in dialogos[1], 'perfiles sin abrir: tambien pide confirmacion')
             T2 = tempfile.mkdtemp(prefix='lensdof_cfg_')
             dst = os.path.join(T2, 'LensDOF_perfiles.cfg')
             shutil.copy(d.value.path(), dst)
@@ -190,6 +225,33 @@ else:
             pg.wait_for_timeout(300)
             ok(pg.input_value('.row[data-k=fnumber] input[type=number]') == '8.0' or pg.input_value('.row[data-k=fnumber] input[type=number]') == '8',
                'abrir LensDOF.cfg propio')
+            with pg.expect_download() as d:
+                pg.click('#btnDescargar')
+            ok(len(dialogos) == 2, 'con el archivo abierto se descarga sin preguntar')
+            # ANSI (Windows-1252) con coma decimal y una clave que falta; archivo vacio
+            ansi = open(os.path.join(LENS, 'LensDOF.cfg'), 'rb').read().replace(b'strength     = 1.0', b'strength     = 1,5').replace(b'; 1 = efecto encendido', b'; a\xf1o')
+            ansi = re.sub(rb'(?m)^samples\s*=.*\r\n', b'', ansi)
+            pg.set_input_files('#archivo', files=[{'name': 'LensDOF.cfg', 'mimeType': 'text/plain', 'buffer': ansi}])
+            pg.wait_for_timeout(300)
+            ok(pg.input_value('.row[data-k=strength] input[type=range]') == '1.5', 'coma decimal: 1,5 se lee como 1.5')
+            ok(pg.input_value('.row[data-k=samples] input[type=number]') == '64', 'clave que falta: se ve el valor del paquete')
+            with pg.expect_download() as d:
+                pg.click('#btnDescargar')
+            txt = open(d.value.path(), 'rb').read()
+            ok(b'; a\xc3\xb1o' in txt and b'\xef\xbf\xbd' not in txt and b'samples' not in txt, 'archivo ANSI: no se estropea y no se anade lo que no se toca')
+            pg.set_input_files('#archivo', files=[{'name': 'LensDOF.cfg', 'mimeType': 'text/plain', 'buffer': b''}])
+            pg.wait_for_timeout(300)
+            ok(pg.input_value('.row[data-k=strength] input[type=range]') == '1.5', 'archivo vacio: no sustituye a lo abierto')
+            # borrar el perfil que usa LensDOF.cfg y limite de 32
+            pg.click('#tabPf')
+            usado = pg.evaluate("() => S.cfg.profile")
+            pg.click('#plist button:has-text("%s")' % usado)
+            pg.click('#pBorrar')
+            ok(pg.evaluate("() => S.cfg.profile") in pg.evaluate("() => S.perf.list.map(p => p.name)") and pg.evaluate("() => S.cfg.profile") != usado,
+               'borrar el perfil en uso: LensDOF.cfg pasa a otro que existe')
+            for _ in range(40):
+                pg.click('#pDup')
+            ok(pg.locator('#plist button').count() == 32, 'no deja pasar de 32 perfiles')
             shutil.rmtree(T2, ignore_errors=True)
             pg.click('#tabCt')
             filas = pg.locator('#panelCt table.ctl-t tbody tr').count()

@@ -123,7 +123,7 @@ kbd{font:600 13px var(--fm);background:var(--sunk);border:1px solid var(--line);
           <label class="ctl">Nombre <input type="text" id="pNombre" maxlength="40"></label>
           <button class="btn sm danger" type="button" id="pBorrar">Borrar</button>
         </div>
-        <div class="ctl"><label>Descripción <input type="text" id="pDesc" maxlength="110" style="min-width:min(520px,70vw)"></label></div>
+        <div class="ctl"><label>Descripción <input type="text" id="pDesc" maxlength="400" style="min-width:min(520px,70vw)"></label></div>
       </section>
       <div id="pform"></div>
     </div>
@@ -158,7 +158,8 @@ kbd{font:600 13px var(--fm);background:var(--sunk);border:1px solid var(--line);
 <script id="nucleo">
 // Logica sin interfaz (la prueba dev/tests/t_configurador.py la ejecuta en Node).
 var NUC = (function () {
-  function lines(t) { return String(t).replace(/\r\n/g, '\n').split('\n'); }
+  // sin la marca de UTF-8 (BOM) y con cualquier fin de linea (CRLF, LF o CR)
+  function lines(t) { return String(t).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n'); }
   var KV = /^(\s*)([A-Za-z_]\w*)(\s*=\s*)(.*)$/;
   function splitVal(rest) {
     var i = rest.search(/[;#]/);
@@ -219,27 +220,38 @@ var NUC = (function () {
   }
   function profSet(p, k, raw) {
     raw = String(raw);
-    for (var i = p.lines.length - 1; i >= 0; i--) {
+    var found = false;
+    for (var i = p.lines.length - 1; i >= 0; i--) {     // si la clave esta repetida, todas (la DLL se queda con la ultima)
       if (p.lines[i].k === k) {
         if (p.lines[i].raw !== raw) { var m = KV.exec(p.lines[i].text); p.lines[i].raw = raw; p.lines[i].text = rebuild(m, raw) || p.lines[i].text; }
-        return;
+        found = true;
       }
     }
+    if (found) return;
     var last = -1;
     p.lines.forEach(function (l, j) { if (l.k || (l.text && /^\s*[;#]/.test(l.text))) last = j; });
     p.lines.splice(last + 1, 0, { k: k, raw: raw, text: pad(k) + ' = ' + raw });
   }
+  // descripcion = los comentarios que van antes de la primera clave (pueden ser varias lineas)
   function profDesc(p) {
-    for (var i = 0; i < p.lines.length; i++) { if (p.lines[i].k) break; var m = /^\s*;\s?(.*)$/.exec(p.lines[i].text || ''); if (m) return m[1]; }
-    return '';
-  }
-  function profSetDesc(p, d) {
-    d = asciiText(d);
+    var out = [];
     for (var i = 0; i < p.lines.length; i++) {
       if (p.lines[i].k) break;
-      if (/^\s*;/.test(p.lines[i].text || '')) { if (d) p.lines[i].text = '; ' + d; else p.lines.splice(i, 1); return; }
+      var m = /^\s*;\s?(.*)$/.exec(p.lines[i].text || ''); if (m) out.push(m[1].trim());
     }
-    if (d) p.lines.unshift({ text: '; ' + d });
+    return out.join(' ');
+  }
+  function profSetDesc(p, d) {
+    d = asciiDesc(d).replace(/\s+/g, ' ').trim();
+    if (d === profDesc(p)) return;
+    var n = 0; while (n < p.lines.length && !p.lines[n].k) n++;
+    var rest = p.lines.slice(0, n).filter(function (l) { return !/^\s*;/.test(l.text || ''); });   // lineas en blanco
+    var out = [], cur = '';
+    d.split(' ').forEach(function (w) {           // en lineas de hasta 116 caracteres, como las del paquete
+      if (cur && (cur + ' ' + w).length > 114) { out.push({ text: '; ' + cur }); cur = w; } else cur = cur ? cur + ' ' + w : w;
+    });
+    if (cur) out.push({ text: '; ' + cur });
+    p.lines = out.concat(rest, p.lines.slice(n));
   }
   function writeProfiles(pf) {
     var out = pf.header.slice();
@@ -256,6 +268,8 @@ var NUC = (function () {
   function asciiText(s) {
     return String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7e]/g, '').replace(/[;#]/g, '');
   }
+  // la descripcion va dentro de un comentario: ahi ';' y '#' no estorban
+  function asciiDesc(s) { return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, ''); }
   function asciiName(s) { return asciiText(s).replace(/[\[\]=]/g, '').trim(); }
   function fmt(v, step) {
     var d = step >= 1 ? 0 : Math.min(6, Math.ceil(-Math.log10(step) - 1e-9));
@@ -410,8 +424,10 @@ var PKG_PERF = __PERFILES__;
 var $ = function (id) { return document.getElementById(id); };
 var S = {
   cfgBase: PKG_CFG, cfgOrig: NUC.parseCfg(PKG_CFG), cfg: NUC.parseCfg(PKG_CFG),
-  perfOrigText: PKG_PERF, perf: NUC.parseProfiles(PKG_PERF), sel: 0, tab: 'aj'
+  perfOrigText: PKG_PERF, perf: NUC.parseProfiles(PKG_PERF), sel: 0, tab: 'aj',
+  abierto: { aj: false, pf: false }     // que archivos del usuario se han abierto (si no, se parte de los del paquete)
 };
+var PKG_VALS = NUC.parseCfg(PKG_CFG), MAX_PERFILES = 32;
 var ITEM_AJ = {}, ITEM_PF = {};
 ESQ.ajustes.forEach(function (s) { s[2].forEach(function (it) { ITEM_AJ[it.k] = it; }); });
 ESQ.perfiles.forEach(function (s) { s[1].forEach(function (it) { ITEM_PF[it.k] = it; }); });
@@ -426,7 +442,8 @@ function el(tag, attrs, kids) {
   (kids || []).forEach(function (k) { if (k) e.appendChild(k); });
   return e;
 }
-function num(raw, def) { var x = parseFloat(raw); return isFinite(x) ? x : def; }
+// admite la coma decimal (0,6), como la DLL
+function num(raw, def) { var x = parseFloat(String(raw).replace(',', '.')); return isFinite(x) ? x : def; }
 
 // control de un ajuste: get() devuelve el texto actual, set(texto) lo cambia; onchange(texto)
 function control(it, raw, orig, onchange, profNames) {
@@ -438,12 +455,14 @@ function control(it, raw, orig, onchange, profNames) {
     var step = it.step || 1;
     var r = el('input', { type: 'range', min: it.min, max: it.max, step: step, 'aria-label': it.label });
     var n = el('input', { type: 'number', min: it.min, max: it.max, step: step, 'aria-label': it.label });
+    var last = raw === undefined ? '' : raw;
     var put = function (v, from) {
+      if (!isFinite(num(v, NaN))) { n.value = last; return; }   // caja vacia o texto que no es un numero: no cambia nada
       var x = NUC.clamp(num(v, it.min), it.min, it.max);
       if (it.t === 'int') x = Math.round(x);
       var s = NUC.fmt(x, step);
       if (from !== r) r.value = x; if (from !== n) n.value = s;
-      mark(s); onchange(s);
+      last = s; mark(s); onchange(s);
     };
     r.addEventListener('input', function () { put(r.value, r); });
     n.addEventListener('change', function () { put(n.value, n); });
@@ -477,7 +496,9 @@ function renderAj() {
   ESQ.ajustes.forEach(function (s) {
     var card = el('section', { class: 'card' }, [el('h2', { text: s[0] }), el('p', { class: 'note', text: s[1] })]);
     s[2].forEach(function (it) {
-      card.appendChild(control(it, S.cfg[it.k], S.cfgOrig[it.k], function (v) { S.cfg[it.k] = v; dirty(); }, profNames()));
+      // una clave que falta en el archivo abierto se muestra con el valor del paquete (el que usa el mod); solo se escribe si se toca
+      var raw = S.cfg[it.k] !== undefined ? S.cfg[it.k] : PKG_VALS[it.k];
+      card.appendChild(control(it, raw, S.cfgOrig[it.k], function (v) { S.cfg[it.k] = v; dirty(); }, profNames()));
     });
     host.appendChild(card);
   });
@@ -565,14 +586,15 @@ function download(name, text) {
 }
 
 function loadText(name, text) {
+  if (!/\S/.test(text)) { toast('El archivo ' + name + ' está vacío: no se abre'); return; }
   var isPerf = /perfil/i.test(name) || /^\s*\[[^\]]+\]\s*$/m.test(text);
   if (isPerf) {
-    S.perfOrigText = text; S.perf = NUC.parseProfiles(text); S.sel = 0; snapshotPerfOrig();
+    S.perfOrigText = text; S.perf = NUC.parseProfiles(text); S.sel = 0; snapshotPerfOrig(); S.abierto.pf = true;
     if (!S.perf.list.length) toast('Ese archivo no tiene perfiles ([Nombre])');
     else toast('Abierto ' + name + ': ' + S.perf.list.length + ' perfiles');
     setTab('pf');
   } else {
-    S.cfgBase = text; S.cfgOrig = NUC.parseCfg(text); S.cfg = NUC.parseCfg(text);
+    S.cfgBase = text; S.cfgOrig = NUC.parseCfg(text); S.cfg = NUC.parseCfg(text); S.abierto.aj = true;
     toast('Abierto ' + name);
     setTab('aj');
   }
@@ -580,7 +602,15 @@ function loadText(name, text) {
 }
 function readFiles(files) {
   Array.prototype.forEach.call(files, function (f) {
-    var r = new FileReader(); r.onload = function () { loadText(f.name, String(r.result)); }; r.readAsText(f);
+    var r = new FileReader();
+    r.onerror = function () { toast('No se puede leer ' + f.name); };
+    r.onload = function () {
+      // UTF-8 (o ASCII); si no lo es (guardado como ANSI por el Bloc de notas), Windows-1252: no se pierde ninguna letra
+      var b = new Uint8Array(r.result), t;
+      try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { t = new TextDecoder('windows-1252').decode(b); }
+      loadText(f.name, t);
+    };
+    r.readAsArrayBuffer(f);
   });
 }
 
@@ -590,16 +620,22 @@ function uniqueName(base) {
   while (names.indexOf(n.toLowerCase()) >= 0) n = base + ' ' + (i++);
   return n;
 }
+function lleno() {
+  if (S.perf.list.length < MAX_PERFILES) return false;
+  toast('LensDOF admite ' + MAX_PERFILES + ' perfiles como máximo: borra alguno antes');
+  return true;
+}
 function addProfile(p) { S.perf.list.push(p); S.sel = S.perf.list.length - 1; renderPf(); dirty(); }
 function wireProfiles() {
   $('pNuevo').addEventListener('click', function () {
+    if (lleno()) return;
     var p = { name: uniqueName('Nuevo'), lines: [{ text: '; perfil nuevo' }] };
     ESQ.perfiles.forEach(function (s) { s[1].forEach(function (it) { NUC.profSet(p, it.k, NUC.fmt(ESQ.perfilDef[it.k], it.step || 1)); }); });
     p.lines.push({ text: '' });
     addProfile(p);
   });
   $('pDup').addEventListener('click', function () {
-    var src = S.perf.list[S.sel]; if (!src) return;
+    var src = S.perf.list[S.sel]; if (!src || lleno()) return;
     addProfile({ name: uniqueName(src.name + ' copia'), lines: JSON.parse(JSON.stringify(src.lines)) });
   });
   $('pNombre').addEventListener('change', function () {
@@ -608,6 +644,7 @@ function wireProfiles() {
     if (!n) { $('pNombre').value = p.name; return; }
     if (n.toLowerCase() !== p.name.toLowerCase()) n = uniqueName(n);
     if (S.cfg.profile === p.name) S.cfg.profile = n;   // LensDOF.cfg sigue apuntando al mismo perfil
+    if (S.perfOrig && S.perfOrig[p.name] && n !== p.name) { S.perfOrig[n] = S.perfOrig[p.name]; delete S.perfOrig[p.name]; }   // y sus valores de partida
     p.name = n; $('pNombre').value = n; renderList(); dirty();
   });
   $('pDesc').addEventListener('change', function () { var p = S.perf.list[S.sel]; if (p) { NUC.profSetDesc(p, $('pDesc').value); dirty(); } });
@@ -615,7 +652,12 @@ function wireProfiles() {
     if (S.perf.list.length <= 1) { toast('Tiene que quedar al menos un perfil'); return; }
     var p = S.perf.list[S.sel];
     if (!confirm('¿Borrar el perfil «' + p.name + '»?')) return;
-    S.perf.list.splice(S.sel, 1); S.sel = Math.max(0, S.sel - 1); renderPf(); dirty();
+    S.perf.list.splice(S.sel, 1); S.sel = Math.max(0, S.sel - 1);
+    if (S.cfg.profile === p.name) {       // LensDOF.cfg no se queda apuntando a un perfil que ya no existe
+      S.cfg.profile = S.perf.list[S.sel].name;
+      toast('LensDOF.cfg usaba ese perfil: ahora usa «' + S.cfg.profile + '». Descarga también LensDOF.cfg');
+    }
+    renderPf(); dirty();
   });
 }
 
@@ -713,8 +755,15 @@ $('tabCt').addEventListener('click', function () { setTab('ct'); });
 $('btnAbrir').addEventListener('click', function () { $('archivo').click(); });
 $('archivo').addEventListener('change', function () { readFiles($('archivo').files); $('archivo').value = ''; });
 $('btnDescargar').addEventListener('click', function () {
-  if (S.tab === 'aj') download('LensDOF.cfg', NUC.writeCfg(S.cfgBase, S.cfg));
-  else download('LensDOF_perfiles.cfg', NUC.writeProfiles(S.perf));
+  var t = S.tab === 'aj' ? 'aj' : 'pf', nombre = t === 'aj' ? 'LensDOF.cfg' : 'LensDOF_perfiles.cfg';
+  // sin haber abierto el archivo del usuario, lo que se descarga parte del paquete: al copiarlo pisaria el suyo
+  if (!S.abierto[t]) {
+    if (!confirm('No has abierto tu ' + nombre + ': lo que se va a descargar parte del archivo del paquete. ' +
+                 'Si lo copias en Scripts\\LensDOF, sustituye al tuyo y se pierden los cambios que tuvieras en él.\n\n¿Descargarlo de todos modos?')) return;
+    S.abierto[t] = true;      // ya avisado
+  }
+  if (t === 'aj') download(nombre, NUC.writeCfg(S.cfgBase, S.cfg));
+  else download(nombre, NUC.writeProfiles(S.perf));
 });
 $('prevF').addEventListener('input', drawPrev);
 $('prevR').addEventListener('input', drawPrev);

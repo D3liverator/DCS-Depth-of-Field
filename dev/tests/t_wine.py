@@ -52,9 +52,12 @@ def sandbox(name, perfil=None, **cfg):
     shutil.copytree(LENS, os.path.join(sg, 'Scripts', 'LensDOF'))
     p = os.path.join(sg, 'Scripts', 'LensDOF', 'LensDOF.cfg')
     s = open(p, newline='').read()
+    bom = cfg.pop('_bom', None)     # 'clave = valor': esa linea pasa a ser la primera del archivo, detras de un BOM de UTF-8
     for k, v in cfg.items():
         s = re.sub(r'(?m)^%s\s*=\s*[^;\r\n]*' % k, '%s = %s ' % (k, v), s)
-    open(p, 'w', newline='').write(s)
+    if bom:
+        s = '\ufeff' + bom + '\r\n' + re.sub(r'(?m)^%s\s*=.*\r\n' % bom.split('=')[0].strip(), '', s)
+    open(p, 'w', newline='', encoding='utf-8').write(s)
     if perfil:
         p = os.path.join(sg, 'Scripts', 'LensDOF', 'LensDOF_perfiles.cfg')
         s = open(p, newline='').read()
@@ -193,6 +196,11 @@ try:
     nn, lgn = dibujar('cfgnan', 2, strength='nan', max_radius=5, **sinfx)
     ok("'strength' no es un numero valido" in lgn, 'nan en LensDOF.cfg: el registro lo dice y se ignora')
     ok(nn is not None and np.isfinite(nn).all() and nn.max() > 50, 'nan en LensDOF.cfg: la imagen sale bien')
+
+    # v0.11.3: coma decimal y BOM de UTF-8 en LensDOF.cfg
+    _, lgk = dibujar('cfgcoma', 1, strength='1,5', _bom='max_radius = 3', **sinfx)
+    ok('fuerza=1.50' in lgk, 'coma decimal en LensDOF.cfg: 1,5 se lee como 1.5')
+    ok('radio=3.00%' in lgk and 'clave desconocida' not in lgk, 'LensDOF.cfg con BOM: la primera linea se lee')
 
     # aviso de que no funciona (v0.11.1): con un tone mapping que no reconoce, el registro lo dice y sale un cartel
     # rojo arriba en el centro de lo que se presenta; con el de siempre, o con warn = 0, no hay cartel

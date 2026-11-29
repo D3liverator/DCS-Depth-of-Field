@@ -16,7 +16,7 @@
 //   CS_SprPick   mosaicos de 8x8: la luz puntual mas destacada de cada uno (para salpicarla con su disco)
 //   VS_Spr/PS_Spr media resolucion: un disco por luz, con la forma y el reparto de luz del perfil (aro, color, remolino)
 //   CS_Bright    media resolucion: luces fuertes (para los destellos)
-//   CS_Streak    media resolucion: raya horizontal de las luces (dos pasadas)
+//   CS_Streak    media resolucion: raya horizontal de las luces (tres pasadas: 1, 9 y 81 px)
 //   CS_GBlur     media resolucion: imagen difuminada (entorno de las luces), horizontal y vertical
 //   CS_SunReduce un grupo: posicion del sol (gSunDirV), brillo y color de su luz (fantasmas)
 //   PS_Composite resolucion completa: ampliacion de las dos capas y mezcla con la imagen nitida; respiracion de foco,
@@ -94,7 +94,7 @@ cbuffer LensParams : register(b0)
 	float  eBreath;			// respiracion de foco: aumento (fraccion) con el enfoque cerca frente a infinito
 	float  eBreathNear;		// m: enfoque "cerca" de la respiracion
 	float  eBreathFar;		// m: enfoque "lejos" (sin respiracion)
-	float  eStreakStep;		// separacion de las tomas de la raya en esta pasada (la pone la DLL: 1 y luego mas)
+	float  eStreakStep;		// separacion de las tomas de la raya en esta pasada (la pone la DLL: 1, 9 y 81)
 	float  eBlurDir;		// CS_GBlur: 0 horizontal, 1 vertical (la pone la DLL)
 	float  lSwirl;			// remolino: discos estrechados en la direccion radial hacia los bordes
 	float  lRimWidth;		// ancho del borde brillante (fraccion del radio)
@@ -350,7 +350,9 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 	InterlockedMin(gsDmin, asuint(dr));
 	InterlockedMax(gsDmax, asuint(dr));
 	// luminancia de la imagen (media geometrica): el umbral de los destellos va en proporcion a ella
-	gsLum[gi] = log(clamp(lumOf(tColor.Load(int3(int2(uvR * pSize), 0)).rgb), 1.0e-4, 1.0e4));
+	float lum1 = lumOf(tColor.Load(int3(int2(uvR * pSize), 0)).rgb);
+	if (!(lum1 > 1.0e-4)) lum1 = 1.0e-4;		// tambien si no es un numero (NaN)
+	gsLum[gi] = log(min(lum1, 1.0e4));
 
 	// busqueda de modelos (aviones...) en la zona central: 4 puntos por hilo
 	int2 c = int2(pSize * 0.5);
@@ -368,7 +370,8 @@ void CS_Focus(uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex)
 		[unroll] for (uint j = 0; j < 4; ++j) {
 			float2 sub = float2(j & 1, j >> 1) * 0.5 + 0.25;
 			float2 t = (float2(gt.xy) + sub) / float2(FGX, FGY) * 2.0 - 1.0;	// -1..1
-			int2 p = c + int2(t * hs * float2((float)FGX / FGY, 1.0));
+			// zona con la proporcion de la imagen (hasta la v0.11.2 era siempre 4:3, la de la rejilla de busqueda)
+			int2 p = c + int2(t * hs * float2(pSize.x / pSize.y, 1.0));
 			if (isModelAt(p)) {
 				float dq = distAt(p);
 				uint key;
@@ -1249,7 +1252,7 @@ float breathScale(float S)
 	if (abs(eBreath) < 1.0e-5) return 1.0;
 	float n = max(eBreathNear, 0.1), f = max(eBreathFar, n * 1.01);
 	float g = saturate(log(f / max(S, 0.1)) / log(f / n));
-	return 1.0 + eBreath * g;
+	return max(1.0 + eBreath * g, 0.25);	// nunca cero ni negativo (perfil -20 con multiplicador 5)
 }
 
 // Destellos de la luz dominante (el sol): fantasmas, estrella de difraccion y velo.

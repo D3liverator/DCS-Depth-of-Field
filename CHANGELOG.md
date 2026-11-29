@@ -3,6 +3,48 @@
 Versiones de DCS-Depth-of-Field (paquete en español, `es/`). Cada versión se publica como [Release](../../releases)
 con su tag `vX.Y.Z`.
 
+## v0.11.3
+
+Arreglos a partir de un análisis externo del paquete (aportado por el usuario), contrastado con el código: lo que era
+cierto, casi todo en el configurador.
+
+**Configurador**
+
+- **Descargar un archivo que no has abierto pide confirmación.** El configurador arranca con los dos `.cfg` del
+  paquete; si abrías solo uno y descargabas el otro, salía el de fábrica y al copiarlo pisaba el tuyo (por ejemplo,
+  tus perfiles).
+- **Rangos:** `focal` llega a 1200 (el Supertele 600 no cabía y al tocarlo bajaba a 400), `ca` va de -0,5 a 0,5,
+  `ca_lat` hasta 0,02 y `rotation` hasta 180, como dice la documentación.
+- **Coma decimal:** `0,6` se lee como 0.6 (antes, como 0). Una caja numérica vacía o con un texto que no es un número
+  ya no cambia el valor (antes ponía el mínimo).
+- **Archivos:** se abren bien los guardados con marca de UTF-8 (BOM), con fines de línea de otro tipo o como ANSI por
+  el Bloc de notas (antes podía duplicar una clave, perder el primer perfil o estropear las letras con acento). Un
+  archivo vacío no se abre.
+- **Descripción de los perfiles:** se lee y se escribe entera aunque ocupe varias líneas (antes solo la primera, y la
+  segunda quedaba suelta), admite `;` y hasta 400 caracteres.
+- No deja pasar de 32 perfiles; al borrar el perfil que usa `LensDOF.cfg`, este pasa a otro que existe; una clave
+  repetida en un perfil se cambia en todas sus apariciones; una clave que falta en `LensDOF.cfg` se muestra con el valor
+  del paquete en vez de vacía; renombrar un perfil no pierde la marca de «cambiado».
+
+**Mod**
+
+- **El color de borde del Trioplan no se aplicaba.** La DLL limitaba `ca` a valores positivos, así que el `ca = -0.06`
+  del Trioplan 100 (borde cálido detrás, azulado delante) se quedaba en 0. Ahora admite de -0,5 a 0,5: **el Trioplan
+  cambia un poco de aspecto**, como estaba pensado.
+- **Zona del autofoco con la proporción de la pantalla.** `focus_area` da el alto; el ancho era siempre 4:3 de ese
+  alto (en 16:9, 0,8 × alto) y ahora sigue la pantalla (1,07 × alto con 0.6): busca aviones algo más a los lados.
+- Los `.cfg` admiten la coma decimal y la marca de UTF-8 al principio.
+- `breathing` en su extremo (perfil -20 con multiplicador 5) ya no puede dejar la imagen sin efecto; la luminancia
+  media descarta de forma explícita los puntos que no son un número.
+- `README.txt` (lo que enseña OvGME) lleva Ctrl+Mayús+F5 / F6; comentarios del shader y de `LensDOF.cfg` al día.
+
+**Reinstalar:** el mod entero con OvGME (cambian `lensdof.dll`, `lensdof.hlsl`, el configurador y los textos). Tus
+`.cfg` valen.
+
+**Probar:** el Trioplan 100 (bordes de los discos: cálidos detrás del enfoque) y el autofoco con varios aviones en
+imagen (si ahora salta a aviones demasiado laterales, baja `focus_area`). En el configurador: abrir solo uno de tus
+archivos y descargar el otro (debe preguntar).
+
 ## v0.11.2
 
 Revisión del código (la pidió el usuario): arreglos de fallos y de robustez. No cambia el aspecto del desenfoque.
