@@ -13,4 +13,7 @@ Author: Deliverator. Uses [MinHook](https://github.com/TsudaKageyu/minhook) (BSD
 
 ## Development note
 
-This project has been **fully developed by AI**, using **Claude Opus 5.5** and **Fable 5.2**.
+This project has been fully developed by AI, using Claude Opus 5.5 and Fable 5.2 with the author directing
+the design, testing and releases.
+It is provided "as is", with no warranty of any kind
+DCS-Depth-of-Field is not affiliated with Eagle Dynamics. *DCS World* is a trademark of Eagle Dynamics SA.
