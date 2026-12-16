@@ -9,7 +9,12 @@ the center of the image.
 - Installation and usage: [`es/LEEME.md`](es/LEEME.md) (Spanish).
 - Change history: [`CHANGELOG.md`](CHANGELOG.md).
 
-Author: Deliverator. Uses [MinHook](https://github.com/TsudaKageyu/minhook) (BSD).
+## License & authorship
+
+Created by **Deliverator**. You may redistribute and modify it with attribution. **Commercial use is not allowed
+without contacting the author first** (in spirit, Creative Commons Attribution-NonCommercial 4.0, CC BY-NC 4.0).
+
+Uses [MinHook](https://github.com/TsudaKageyu/minhook) (BSD).
 
 ## Development note
 
