@@ -10,3 +10,7 @@ the center of the image.
 - Change history: [`CHANGELOG.md`](CHANGELOG.md).
 
 Author: Deliverator. Uses [MinHook](https://github.com/TsudaKageyu/minhook) (BSD).
+
+## Development note
+
+This project has been **fully developed by AI**, using **Claude Opus 5.5** and **Fable 5.2**.
